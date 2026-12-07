@@ -48,6 +48,14 @@ The simulator sends canary-path, SQL injection, traversal, and automated-client 
 
 The simulator intentionally uses safe demo paths, a normal browser user-agent, and the `X-Aegis-Demo: 1` header. It does not spoof Cloudflare-managed headers such as `CF-Connecting-IP`; Cloudflare supplies those at the edge. It sends requests sequentially so Cloudflare does not mistake a demo burst for an upstream attack. Real SQL injection, traversal, `.env`, and admin probes can be blocked by Cloudflare before they reach the Worker and therefore will not appear in D1. The simulator prints how many requests reached Aegis versus were blocked upstream.
 
+To demonstrate legitimate routing, omit `X-Aegis-Demo` and use an ordinary endpoint:
+
+```powershell
+curl.exe -i "https://aegis-edge.example.workers.dev/catalog"
+```
+
+The response will include `X-Aegis-Action: origin`. Suspicious demo traffic includes `X-Aegis-Action: decoy` and appears in the SOC dashboard; legitimate traffic is not written to `attack_logs`.
+
 ## Validation
 
 ```powershell

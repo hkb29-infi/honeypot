@@ -81,7 +81,7 @@ export default {
           url.pathname,
           assessment.reasons.join('; '),
           assessment.score,
-          decoyPayload.slice(0, 500),
+          decoyPayload,
         )
         .run(),
     );
@@ -232,14 +232,17 @@ function isJsonObject(payload: string): boolean {
 async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
   if (!env.ORIGIN_URL) {
     const cf = (request as CloudflareRequest).cf ?? {};
-    return Response.json({
-      ok: true,
-      message: 'Legitimate request verified at Cloudflare Edge',
-      edge_colo: cf.colo ?? 'LOCAL',
-      data: {
-        items: ['Public Catalog Item A', 'Public Catalog Item B'],
+    return Response.json(
+      {
+        ok: true,
+        message: 'Legitimate request verified at Cloudflare Edge',
+        edge_colo: cf.colo ?? 'LOCAL',
+        data: {
+          items: ['Public Catalog Item A', 'Public Catalog Item B'],
+        },
       },
-    });
+      { headers: { 'X-Aegis-Action': 'origin' } },
+    );
   }
 
   const originUrl = new URL(request.url);
@@ -248,7 +251,10 @@ async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
   originUrl.host = configuredOrigin.host;
   originUrl.username = configuredOrigin.username;
   originUrl.password = configuredOrigin.password;
-  return fetch(new Request(originUrl, request));
+  const originResponse = await fetch(new Request(originUrl, request));
+  const response = new Response(originResponse.body, originResponse);
+  response.headers.set('X-Aegis-Action', 'origin');
+  return response;
 }
 
 async function handleStats(request: Request, env: Env): Promise<Response> {

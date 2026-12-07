@@ -126,6 +126,7 @@ describe('worker routing', () => {
     );
 
     expect(response.status).toBe(200);
+    expect(response.headers.get('X-Aegis-Action')).toBe('origin');
     await expect(response.json()).resolves.toMatchObject({ ok: true });
   });
 });
