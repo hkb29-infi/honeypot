@@ -7,6 +7,8 @@ export interface Env {
   THREAT_KV: KVNamespace;
   DB: D1Database;
   ASSETS: Fetcher;
+  /** Protects the dashboard and its data. Without it, both stay closed. */
+  DASHBOARD_PASSWORD?: string;
   ORIGIN_URL?: string;
   THREAT_THRESHOLD?: string;
   /** Set to "true" to label responses with X-Aegis-Action. */
@@ -50,12 +52,14 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === '/' && env.ASSETS) {
-      return env.ASSETS.fetch(request);
-    }
-
-    if (url.pathname === '/_aegis/stats') {
-      return handleStats(request, env);
+    if (url.pathname === '/' || url.pathname === '/_aegis/stats') {
+      const denied = await requireDashboardLogin(request, env);
+      if (denied) {
+        return denied;
+      }
+      return url.pathname === '/'
+        ? env.ASSETS.fetch(request)
+        : handleStats(request, env);
     }
 
     const assessment = await assessThreat(request, env, ctx);
@@ -185,20 +189,65 @@ async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
   return response;
 }
 
-async function handleStats(request: Request, env: Env): Promise<Response> {
-  const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-  };
-
-  if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders });
+/** Returns the response that refuses the request, or undefined if it may pass. */
+async function requireDashboardLogin(
+  request: Request,
+  env: Env,
+): Promise<Response | undefined> {
+  const headers = { 'Cache-Control': 'no-store' };
+  if (!env.DASHBOARD_PASSWORD) {
+    console.error('DASHBOARD_PASSWORD is not set, so the dashboard is closed');
+    return new Response('Unavailable', { status: 503, headers });
   }
+  const password = readBasicPassword(request.headers.get('Authorization'));
+  if (
+    password !== undefined &&
+    (await secretsMatch(password, env.DASHBOARD_PASSWORD))
+  ) {
+    return undefined;
+  }
+  return new Response('Login required', {
+    status: 401,
+    headers: {
+      ...headers,
+      'WWW-Authenticate': 'Basic realm="Restricted", charset="UTF-8"',
+    },
+  });
+}
+
+/** Reads the password from HTTP Basic credentials. Any username is accepted. */
+function readBasicPassword(header: string | null): string | undefined {
+  const encoded = header?.match(/^Basic\s+(\S+)$/i)?.[1];
+  if (!encoded) {
+    return undefined;
+  }
+  try {
+    const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+    const credentials = new TextDecoder().decode(bytes);
+    const separator = credentials.indexOf(':');
+    return separator < 0 ? undefined : credentials.slice(separator + 1);
+  } catch {
+    return undefined; // Not valid base64.
+  }
+}
+
+/** Compares digests, so timing reveals neither the length nor the content. */
+async function secretsMatch(a: string, b: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [left, right] = (
+    await Promise.all(
+      [a, b].map((text) => crypto.subtle.digest('SHA-256', encoder.encode(text))),
+    )
+  ).map((digest) => new Uint8Array(digest));
+  return left.reduce((diff, byte, i) => diff | (byte ^ right[i]), 0) === 0;
+}
+
+async function handleStats(request: Request, env: Env): Promise<Response> {
+  const headers = { 'Cache-Control': 'no-store' };
   if (request.method !== 'GET') {
     return Response.json(
       { error: 'Method not allowed' },
-      { status: 405, headers: { ...corsHeaders, Allow: 'GET, OPTIONS' } },
+      { status: 405, headers: { ...headers, Allow: 'GET' } },
     );
   }
 
@@ -208,10 +257,12 @@ async function handleStats(request: Request, env: Env): Promise<Response> {
      FROM attack_logs
      ORDER BY id DESC
      LIMIT 25`,
-  ).all();
+  ).all<{ id: number }>();
+  // Ids count up from 1 and rows are never deleted, so the newest id is the
+  // all-time total. COUNT(*) would read the whole table on every poll.
   return Response.json(
-    { status: 'active', intercepted: results },
-    { headers: corsHeaders },
+    { status: 'active', total: results[0]?.id ?? 0, intercepted: results },
+    { headers },
   );
 }
 
