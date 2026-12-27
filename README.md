@@ -41,7 +41,9 @@ The default threat threshold is 50 and can be changed with `THREAT_THRESHOLD`. S
 
 Decoys are written by the Cloudflare Workers AI model `@cf/meta/llama-4-scout-17b-16e-instruct`. The previously used `@cf/meta/llama-3.1-8b-instruct` model was deprecated and causes Workers AI error 5028.
 
-Each decoy is checked against a schema inferred from the path in `src/decoy-schema.ts`. For example, `/api/v1/users` returns a list of users and `/api/v1/orders/42` returns order 42. If the model fails, takes longer than 8 seconds or returns data that doesn't fit, the Worker fills in the same schema itself, so the probe still gets a believable HTTP 200. Decoys are cached for 10 minutes.
+Each decoy is checked against a schema inferred from the path in `src/decoy-schema.ts`. For example, `/api/v1/users` returns a list of users and `/api/v1/orders/42` returns order 42. If the model fails, takes longer than 8 seconds or returns data that doesn't fit, the Worker fills in the same schema itself, so the probe still gets a believable HTTP 200. Decoys are cached for 10 minutes, and checked against the schema again when they are read back.
+
+A circuit breaker (`src/circuit-breaker.ts`) stops calling a failing model. After 5 failures in a row, every decoy comes from the fallback for 30 seconds. Then one trial call decides whether to resume. A trial that doesn't report back within 13 seconds gives up its place to the next caller. The breaker is a single Durable Object, so all locations share it, but a decoy that isn't cached may wait for a call to another region. If the breaker can't be reached within a second, the fallback is used.
 
 ### Rate tracking
 

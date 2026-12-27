@@ -1,11 +1,14 @@
+import type { AiCircuitBreaker } from './circuit-breaker';
 import { getDecoyPayload } from './decoy';
 import { hasInjectionSignature } from './injection';
 import { checkRate, RATE_LIMIT, type RateLimiter } from './rate-limiter';
 
+export { AiCircuitBreaker } from './circuit-breaker';
 export { RateLimiter } from './rate-limiter';
 
 export interface Env {
   AI: Ai;
+  AI_BREAKER: DurableObjectNamespace<AiCircuitBreaker>;
   THREAT_KV: KVNamespace;
   RATE_LIMITER: DurableObjectNamespace<RateLimiter>;
   DB: D1Database;

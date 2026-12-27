@@ -1,4 +1,10 @@
 import {
+  acquirePermit,
+  reportResult,
+  type AiCircuitBreaker,
+  type BreakerSettings,
+} from './circuit-breaker';
+import {
   describeSchema,
   inferDecoySchema,
   matchSchema,
@@ -11,16 +17,24 @@ export const DECOY_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
 const DECOY_CACHE_VERSION = 'v3';
 const DECOY_CACHE_SECONDS = 600;
 const AI_TIMEOUT_MS = 8_000;
+const BREAKER: BreakerSettings = {
+  failureThreshold: 5,
+  openMs: 30_000,
+  // Longer than the AI call can take, so a healthy trial always reports in time.
+  leaseMs: AI_TIMEOUT_MS + 5_000,
+};
 
 interface DecoyEnv {
   AI: Ai;
+  AI_BREAKER: DurableObjectNamespace<AiCircuitBreaker>;
   THREAT_KV: KVNamespace;
 }
 
 /**
  * Returns fake JSON for the probed endpoint, and never throws. The AI writes
  * the data. If it fails, takes too long or doesn't match the endpoint's schema,
- * the same schema is filled in deterministically instead.
+ * or the circuit breaker is open, the same schema is filled in
+ * deterministically instead.
  */
 export async function getDecoyPayload(
   request: Request,
@@ -30,16 +44,58 @@ export async function getDecoyPayload(
 ): Promise<string> {
   const endpoint = `${request.method}:${url.pathname}`;
   const cacheKey = `decoy:${DECOY_CACHE_VERSION}:${endpoint}`;
+  const schema = inferDecoySchema(url.pathname);
+
+  const cached = await readCachedDecoy(env.THREAT_KV, cacheKey, schema);
+  if (cached) {
+    return cached;
+  }
+
+  const decoy = await tryGenerateDecoy(request, url, env, ctx, schema);
+  const payload = JSON.stringify(decoy ?? synthesizeDecoy(schema, endpoint));
+  // Fallbacks are cached too, so repeat probes keep seeing the same data.
+  ctx.waitUntil(
+    env.THREAT_KV.put(cacheKey, payload, {
+      expirationTtl: DECOY_CACHE_SECONDS,
+    }).catch((error) => console.error('Could not cache decoy', error)),
+  );
+  return payload;
+}
+
+/** Returns undefined for a missing, unreadable or invalid entry. */
+async function readCachedDecoy(
+  kv: KVNamespace,
+  key: string,
+  schema: DecoySchema,
+): Promise<string | undefined> {
   try {
-    const cached = await env.THREAT_KV.get(cacheKey);
-    if (cached) {
-      return cached;
+    const cached = await kv.get(key);
+    if (cached === null) {
+      return undefined;
     }
+    const decoy = matchSchema(JSON.parse(cached), schema);
+    if (decoy) {
+      return JSON.stringify(decoy);
+    }
+    console.error('Cached decoy does not match the schema');
   } catch (error) {
     console.error('Could not read cached decoy', error);
   }
+  return undefined;
+}
 
-  const schema = inferDecoySchema(url.pathname);
+/** Calls the AI if the circuit breaker allows it, and reports how it went. */
+async function tryGenerateDecoy(
+  request: Request,
+  url: URL,
+  env: DecoyEnv,
+  ctx: Pick<ExecutionContext, 'waitUntil'>,
+  schema: DecoySchema,
+): Promise<Record<string, unknown> | undefined> {
+  const permit = await acquirePermit(env.AI_BREAKER, BREAKER);
+  if (!permit) {
+    return undefined;
+  }
   let decoy: Record<string, unknown> | undefined;
   try {
     decoy = await generateDecoy(request, url, env, schema);
@@ -49,15 +105,8 @@ export async function getDecoyPayload(
   } catch (error) {
     console.error('Workers AI could not generate a decoy', error);
   }
-
-  const payload = JSON.stringify(decoy ?? synthesizeDecoy(schema, endpoint));
-  // Fallbacks are cached too, so repeat probes keep seeing the same data.
-  ctx.waitUntil(
-    env.THREAT_KV.put(cacheKey, payload, {
-      expirationTtl: DECOY_CACHE_SECONDS,
-    }).catch((error) => console.error('Could not cache decoy', error)),
-  );
-  return payload;
+  ctx.waitUntil(reportResult(env.AI_BREAKER, decoy !== undefined, permit, BREAKER));
+  return decoy;
 }
 
 async function generateDecoy(
@@ -80,7 +129,7 @@ async function generateDecoy(
         },
       ],
       max_tokens: 900,
-    }),
+    }, { signal: AbortSignal.timeout(AI_TIMEOUT_MS) }),
     AI_TIMEOUT_MS,
   );
 

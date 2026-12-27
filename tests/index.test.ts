@@ -109,6 +109,7 @@ describe('worker routing', () => {
         THREAT_KV: createKv(),
         RATE_LIMITER: createLimiter(),
         AI: {} as Ai,
+        AI_BREAKER: {} as Env['AI_BREAKER'],
         DB: {} as D1Database,
         ASSETS: {} as Fetcher,
         EXPOSE_ACTION_HEADER: 'true',
