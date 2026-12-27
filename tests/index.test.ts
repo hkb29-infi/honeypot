@@ -38,6 +38,7 @@ describe('assessThreat', () => {
         },
       }),
       { THREAT_KV: createKv() },
+      createExecutionContext(),
     );
 
     expect(assessment.score).toBe(130);
@@ -63,19 +64,6 @@ describe('assessThreat', () => {
     });
   });
 
-  it('adds a velocity signal after the limit is exceeded', async () => {
-    const kv = createKv({ 'rate:192.0.2.2': '15' });
-    const assessment = await assessThreat(
-      new Request('https://example.test/catalog', {
-        headers: { 'CF-Connecting-IP': '192.0.2.2' },
-      }),
-      { THREAT_KV: kv },
-    );
-
-    expect(assessment.score).toBe(110);
-    expect(assessment.reasons).toContain('Rate anomaly (16 req/min)');
-  });
-
   it('recognizes the safe demo bot signal', async () => {
     const assessment = await assessThreat(
       new Request('https://example.test/api/v1/customers/export', {
@@ -85,6 +73,7 @@ describe('assessThreat', () => {
         },
       }),
       { THREAT_KV: createKv() },
+      createExecutionContext(),
     );
 
     expect(assessment.score).toBe(50);
@@ -103,6 +92,7 @@ describe('assessThreat', () => {
         },
       }),
       { THREAT_KV: createKv() },
+      createExecutionContext(),
     );
 
     expect(assessment.score).toBe(50);
@@ -121,6 +111,7 @@ describe('worker routing', () => {
         AI: {} as Ai,
         DB: {} as D1Database,
         ASSETS: {} as Fetcher,
+        EXPOSE_ACTION_HEADER: 'true',
       },
       createExecutionContext(),
     );

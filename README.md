@@ -2,7 +2,7 @@
 
 Aegis Edge is a three-stage Cloudflare deception pipeline:
 
-1. **Fingerprint and score** requests at the edge using Cloudflare metadata, user-agent signals, canary paths, injection signatures, bot score, and a KV-backed request counter.
+1. **Fingerprint and score** requests at the edge using Cloudflare metadata, user-agent signals, canary paths, injection signatures, bot score, and a KV-backed sliding window that flags more than 15 requests in 60 seconds.
 2. **Proxy legitimate traffic** to `ORIGIN_URL` while routing suspicious traffic to a stateful AI decoy. When `ORIGIN_URL` is not configured, a small local catalog response is returned for demos.
 3. **Record attacks** in D1 and expose the last 25 events through `/_aegis/stats` for a SOC dashboard.
 
@@ -54,7 +54,7 @@ To demonstrate legitimate routing, omit `X-Aegis-Demo` and use an ordinary endpo
 curl.exe -i "https://aegis-edge.example.workers.dev/catalog"
 ```
 
-The response will include `X-Aegis-Action: origin`. Suspicious demo traffic includes `X-Aegis-Action: decoy` and appears in the SOC dashboard; legitimate traffic is not written to `attack_logs`.
+To see how each request was routed, set `EXPOSE_ACTION_HEADER=true` in `.dev.vars`. Responses then include `X-Aegis-Action: origin` or `X-Aegis-Action: decoy`. Leave it unset in production, because the header tells an attacker that the data is fake. Suspicious demo traffic appears in the SOC dashboard; legitimate traffic is not written to `attack_logs`.
 
 ## Validation
 
