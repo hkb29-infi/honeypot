@@ -11,18 +11,14 @@ import {
   synthesizeDecoy,
   type DecoySchema,
 } from './decoy-schema';
+import type { Settings } from './settings';
 import { withTimeout } from './timeout';
 
 export const DECOY_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
 const DECOY_CACHE_VERSION = 'v3';
 const DECOY_CACHE_SECONDS = 600;
-const AI_TIMEOUT_MS = 8_000;
-const BREAKER: BreakerSettings = {
-  failureThreshold: 5,
-  openMs: 30_000,
-  // Longer than the AI call can take, so a healthy trial always reports in time.
-  leaseMs: AI_TIMEOUT_MS + 5_000,
-};
+/** A trial's lease outlasts its AI call, so a healthy trial reports in time. */
+const LEASE_MARGIN_MS = 5_000;
 
 interface DecoyEnv {
   AI: Ai;
@@ -41,6 +37,7 @@ export async function getDecoyPayload(
   url: URL,
   env: DecoyEnv,
   ctx: Pick<ExecutionContext, 'waitUntil'>,
+  ai: Settings['ai'],
 ): Promise<string> {
   const endpoint = `${request.method}:${url.pathname}`;
   const cacheKey = `decoy:${DECOY_CACHE_VERSION}:${endpoint}`;
@@ -51,7 +48,7 @@ export async function getDecoyPayload(
     return cached;
   }
 
-  const decoy = await tryGenerateDecoy(request, url, env, ctx, schema);
+  const decoy = await tryGenerateDecoy(request, url, env, ctx, schema, ai);
   const payload = JSON.stringify(decoy ?? synthesizeDecoy(schema, endpoint));
   // Fallbacks are cached too, so repeat probes keep seeing the same data.
   ctx.waitUntil(
@@ -91,21 +88,23 @@ async function tryGenerateDecoy(
   env: DecoyEnv,
   ctx: Pick<ExecutionContext, 'waitUntil'>,
   schema: DecoySchema,
+  ai: Settings['ai'],
 ): Promise<Record<string, unknown> | undefined> {
-  const permit = await acquirePermit(env.AI_BREAKER, BREAKER);
+  const breaker: BreakerSettings = { ...ai, leaseMs: ai.timeoutMs + LEASE_MARGIN_MS };
+  const permit = await acquirePermit(env.AI_BREAKER, breaker);
   if (!permit) {
     return undefined;
   }
   let decoy: Record<string, unknown> | undefined;
   try {
-    decoy = await generateDecoy(request, url, env, schema);
+    decoy = await generateDecoy(request, url, env, schema, ai.timeoutMs);
     if (!decoy) {
       console.error('Workers AI returned a decoy that does not match the schema');
     }
   } catch (error) {
     console.error('Workers AI could not generate a decoy', error);
   }
-  ctx.waitUntil(reportResult(env.AI_BREAKER, decoy !== undefined, permit, BREAKER));
+  ctx.waitUntil(reportResult(env.AI_BREAKER, decoy !== undefined, permit, breaker));
   return decoy;
 }
 
@@ -114,6 +113,7 @@ async function generateDecoy(
   url: URL,
   env: DecoyEnv,
   schema: DecoySchema,
+  timeoutMs: number,
 ): Promise<Record<string, unknown> | undefined> {
   const aiResponse = await withTimeout(
     env.AI.run(DECOY_MODEL, {
@@ -129,8 +129,8 @@ async function generateDecoy(
         },
       ],
       max_tokens: 900,
-    }, { signal: AbortSignal.timeout(AI_TIMEOUT_MS) }),
-    AI_TIMEOUT_MS,
+    }, { signal: AbortSignal.timeout(timeoutMs) }),
+    timeoutMs,
   );
 
   // Some models return JSON already parsed.

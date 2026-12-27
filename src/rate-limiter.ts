@@ -1,17 +1,17 @@
 import { DurableObject } from 'cloudflare:workers';
 import { withTimeout } from './timeout';
 
-export const RATE_LIMIT = 15;
-export const RATE_WINDOW_MS = 60_000;
-export const RATE_TIMEOUT_MS = 250;
-
 /** How long this isolate remembers that an IP overloaded its tracker. */
 const OVERLOAD_MEMORY_MS = 5_000;
 /** Bounds the memory one isolate spends on remembering overloads. */
 const MAX_REMEMBERED_IPS = 5_000;
 
-const HITS_KEY = 'hits';
-const WINDOW_KEY = 'windowMs';
+const STATE_KEY = 'state';
+
+interface State {
+  hits: number[];
+  windowMs: number;
+}
 
 /**
  * Sliding-window log for one key, such as an IP. A Durable Object is
@@ -22,27 +22,23 @@ const WINDOW_KEY = 'windowMs';
  * seconds, which is shorter than the window.
  */
 export class RateLimiter extends DurableObject {
-  private hits: number[];
-  private windowMs: number;
+  /** One stored value, so that a request costs a single row write. */
+  private state: State;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
-    this.hits = ctx.storage.kv.get<number[]>(HITS_KEY) ?? [];
-    this.windowMs = ctx.storage.kv.get<number>(WINDOW_KEY) ?? RATE_WINDOW_MS;
+    this.state = ctx.storage.kv.get<State>(STATE_KEY) ?? { hits: [], windowMs: 0 };
   }
 
   /** Records a request and reports whether the window now holds over limit. */
   async hit(limit: number, windowMs: number): Promise<boolean> {
     const now = Date.now();
-    const isIdle = this.hits.length === 0;
-    if (windowMs !== this.windowMs) {
-      this.windowMs = windowMs;
-      this.ctx.storage.kv.put(WINDOW_KEY, windowMs);
-    }
+    const isIdle = this.state.hits.length === 0;
     // limit + 1 hits are enough to answer the question.
-    this.hits = [...this.current(now), now].slice(-(limit + 1));
-    this.ctx.storage.kv.put(HITS_KEY, this.hits);
-    const exceeded = this.hits.length > limit;
+    const hits = [...since(this.state.hits, now - windowMs), now].slice(-(limit + 1));
+    this.state = { hits, windowMs };
+    this.ctx.storage.kv.put(STATE_KEY, this.state);
+    const exceeded = hits.length > limit;
 
     // Stored hits always have an alarm pending, so only the first one sets it.
     if (isIdle) {
@@ -53,18 +49,19 @@ export class RateLimiter extends DurableObject {
 
   /** Deletes the object's data once its window is empty. */
   async alarm(): Promise<void> {
-    this.hits = this.current(Date.now());
-    const newest = this.hits.at(-1);
+    const { hits, windowMs } = this.state;
+    const newest = since(hits, Date.now() - windowMs).at(-1);
     if (newest === undefined) {
+      this.state = { hits: [], windowMs };
       await this.ctx.storage.deleteAll();
     } else {
-      await this.ctx.storage.setAlarm(newest + this.windowMs);
+      await this.ctx.storage.setAlarm(newest + windowMs);
     }
   }
+}
 
-  private current(now: number): number[] {
-    return this.hits.filter((hit) => hit > now - this.windowMs);
-  }
+function since(hits: number[], start: number): number[] {
+  return hits.filter((hit) => hit > start);
 }
 
 export type RateVerdict = 'ok' | 'limited' | 'overloaded' | 'unavailable';
@@ -81,7 +78,7 @@ const overloadedUntil = new Map<string, number>();
 export async function checkRate(
   limiter: DurableObjectNamespace<RateLimiter>,
   key: string,
-  { limit = RATE_LIMIT, windowMs = RATE_WINDOW_MS, timeoutMs = RATE_TIMEOUT_MS } = {},
+  { limit, windowMs, timeoutMs }: { limit: number; windowMs: number; timeoutMs: number },
 ): Promise<RateVerdict> {
   if ((overloadedUntil.get(key) ?? 0) > Date.now()) {
     return 'overloaded';

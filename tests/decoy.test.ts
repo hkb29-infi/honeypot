@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiCircuitBreaker } from '../src/circuit-breaker';
 import { getDecoyPayload } from '../src/decoy';
 import { inferDecoySchema, matchSchema, synthesizeDecoy } from '../src/decoy-schema';
+import { DEFAULT_SETTINGS } from '../src/settings';
 import { memoryNamespace } from './support/durable-objects';
 
 const USER = {
@@ -25,6 +26,7 @@ function setup(run: () => Promise<unknown>, breaker: object = memoryNamespace(Ai
     return JSON.parse(
       await getDecoyPayload(
         new Request(url), url, env as never, { waitUntil: () => {} },
+        DEFAULT_SETTINGS.ai,
       ),
     );
   };

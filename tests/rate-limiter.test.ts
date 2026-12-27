@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assessThreat, type Env } from '../src/index';
 import { checkRate, RateLimiter, resetOverloadMemory } from '../src/rate-limiter';
+import { DEFAULT_SETTINGS } from '../src/settings';
 import { memoryNamespace } from './support/durable-objects';
 
 const IP = '192.0.2.10';
-const LIMITED = { score: 60, reasons: ['Rate anomaly (over 15 req/min)'] };
+const LIMITED = { score: 60, reasons: ['Rate anomaly (over 15 req in 60s)'] };
 const OVERLOADED = { score: 60, reasons: ['Rate anomaly (tracker overloaded by this IP)'] };
 const CLEAN = { score: 0, reasons: [] };
 
@@ -14,6 +15,7 @@ function browse(limiter: object, path = '/catalog', ip = IP) {
       headers: { 'User-Agent': 'Mozilla/5.0', 'CF-Connecting-IP': ip },
     }),
     { RATE_LIMITER: limiter } as unknown as Env,
+    DEFAULT_SETTINGS,
   );
 }
 
@@ -117,7 +119,7 @@ describe('when the tracker fails', () => {
     expect(await first).toEqual(CLEAN);
     await vi.advanceTimersByTimeAsync(1_750);
     expect(await browse(limiter)).toEqual(OVERLOADED);
-    expect(await checkRate(memoryNamespace(RateLimiter) as never, 'another IP')).toBe('ok');
+    expect(await checkRate(memoryNamespace(RateLimiter) as never, 'another IP', DEFAULT_SETTINGS.rate)).toBe('ok');
   });
 
   it('leaves the rate signal out on a timeout', async () => {
