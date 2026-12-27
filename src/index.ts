@@ -1,10 +1,13 @@
 import { getDecoyPayload } from './decoy';
 import { hasInjectionSignature } from './injection';
-import { exceedsRateLimit, RATE_LIMIT } from './rate-window';
+import { checkRate, RATE_LIMIT, type RateLimiter } from './rate-limiter';
+
+export { RateLimiter } from './rate-limiter';
 
 export interface Env {
   AI: Ai;
   THREAT_KV: KVNamespace;
+  RATE_LIMITER: DurableObjectNamespace<RateLimiter>;
   DB: D1Database;
   ASSETS: Fetcher;
   /** Protects the dashboard and its data. Without it, both stay closed. */
@@ -62,8 +65,8 @@ export default {
         : handleStats(request, env);
     }
 
-    const assessment = await assessThreat(request, env, ctx);
     const threshold = parseThreshold(env.THREAT_THRESHOLD);
+    const assessment = await assessThreat(request, env, threshold);
 
     if (assessment.score < threshold) {
       return proxyToOrigin(request, env);
@@ -105,10 +108,15 @@ export default {
   },
 };
 
+/**
+ * Adds up the signals. The rate tracker costs a Durable Object call, so it is
+ * only asked when the free signals don't already reach the threshold. Those
+ * requests are diverted either way, and aren't counted towards the rate.
+ */
 export async function assessThreat(
   request: Request,
-  env: Pick<Env, 'THREAT_KV'>,
-  ctx: Pick<ExecutionContext, 'waitUntil'>,
+  env: Pick<Env, 'RATE_LIMITER'>,
+  threshold = DEFAULT_THRESHOLD,
 ): Promise<ThreatAssessment> {
   const url = new URL(request.url);
   const ua = request.headers.get('User-Agent') ?? '';
@@ -143,9 +151,16 @@ export async function assessThreat(
     reasons.push(`Cloudflare bot score: ${cf.botManagement.score}`);
   }
 
-  if (await exceedsRateLimit(ip, env.THREAT_KV, ctx)) {
-    score += 60;
-    reasons.push(`Rate anomaly (over ${RATE_LIMIT} req/min)`);
+  if (score < threshold) {
+    const verdict = await checkRate(env.RATE_LIMITER, ip);
+    if (verdict === 'limited' || verdict === 'overloaded') {
+      score += 60;
+      reasons.push(
+        verdict === 'limited'
+          ? `Rate anomaly (over ${RATE_LIMIT} req/min)`
+          : 'Rate anomaly (tracker overloaded by this IP)',
+      );
+    }
   }
 
   return { score, reasons };

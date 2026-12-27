@@ -5,6 +5,7 @@ import {
   synthesizeDecoy,
   type DecoySchema,
 } from './decoy-schema';
+import { withTimeout } from './timeout';
 
 export const DECOY_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
 const DECOY_CACHE_VERSION = 'v3';
@@ -91,18 +92,6 @@ async function generateDecoy(
       ? normalizeJsonPayload(response)
       : JSON.stringify(response);
   return json ? matchSchema(JSON.parse(json), schema) : undefined;
-}
-
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Timed out after ${ms} ms`)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export function normalizeJsonPayload(payload: string): string | undefined {
