@@ -2,7 +2,7 @@
 
 Aegis Edge is a three-stage Cloudflare deception pipeline:
 
-1. **Fingerprint and score** requests at the edge using Cloudflare metadata, user-agent signals, canary paths, injection signatures, bot score, and a KV-backed request counter.
+1. **Fingerprint and score** requests at the edge using Cloudflare metadata, user-agent signals, canary paths, injection signatures, bot score, and a KV-backed sliding window that flags more than 15 requests in 60 seconds.
 2. **Proxy legitimate traffic** to `ORIGIN_URL` while routing suspicious traffic to a stateful AI decoy. When `ORIGIN_URL` is not configured, a small local catalog response is returned for demos.
 3. **Record attacks** in D1 and expose the last 25 events through `/_aegis/stats` for a SOC dashboard.
 
@@ -31,7 +31,9 @@ npm run dev
 
 The default threat threshold is 50 and can be changed with `THREAT_THRESHOLD`. Set `ORIGIN_URL` as a Wrangler secret or dashboard variable in deployed environments; do not commit credentials or origin URLs containing credentials.
 
-The decoy uses Cloudflare Workers AI model `@cf/google/gemma-4-26b-a4b-it`. The previously used `@cf/meta/llama-3.1-8b-instruct` model was deprecated and causes Workers AI error 5028.
+Decoys are written by the Cloudflare Workers AI model `@cf/meta/llama-4-scout-17b-16e-instruct`. The previously used `@cf/meta/llama-3.1-8b-instruct` model was deprecated and causes Workers AI error 5028.
+
+Each decoy is checked against a schema inferred from the path in `src/decoy-schema.ts`. For example, `/api/v1/users` returns a list of users and `/api/v1/orders/42` returns order 42. If the model fails, takes longer than 8 seconds or returns data that doesn't fit, the Worker fills in the same schema itself, so the probe still gets a believable HTTP 200. Decoys are cached for 10 minutes.
 
 ## Demo
 
@@ -54,7 +56,7 @@ To demonstrate legitimate routing, omit `X-Aegis-Demo` and use an ordinary endpo
 curl.exe -i "https://aegis-edge.example.workers.dev/catalog"
 ```
 
-The response will include `X-Aegis-Action: origin`. Suspicious demo traffic includes `X-Aegis-Action: decoy` and appears in the SOC dashboard; legitimate traffic is not written to `attack_logs`.
+To see how each request was routed, set `EXPOSE_ACTION_HEADER=true` in `.dev.vars`. Responses then include `X-Aegis-Action: origin` or `X-Aegis-Action: decoy`. Leave it unset in production, because the header tells an attacker that the data is fake. Suspicious demo traffic appears in the SOC dashboard; legitimate traffic is not written to `attack_logs`.
 
 ## Validation
 
