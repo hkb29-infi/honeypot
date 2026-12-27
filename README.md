@@ -6,7 +6,7 @@ Aegis Edge is a three-stage Cloudflare deception pipeline:
 2. **Proxy legitimate traffic** to `ORIGIN_URL` while routing suspicious traffic to a stateful AI decoy. When `ORIGIN_URL` is not configured, a small local catalog response is returned for demos.
 3. **Record attacks** in D1 and expose the last 25 events through `/_aegis/stats` for a SOC dashboard.
 
-The root URL serves the dark-mode SOC dashboard from `public/index.html`. It polls `/_aegis/stats` every two seconds and displays threat totals, attacker locations, trigger badges, and the decoy payload.
+The root URL serves the dark-mode SOC dashboard from `public/index.html`. It polls `/_aegis/stats` every two seconds and displays the all-time total, attacker IPs, countries and ASNs, trigger badges, and the decoy payload. Both URLs ask for `DASHBOARD_PASSWORD`, because the log holds visitor IPs.
 
 ## Setup
 
@@ -23,7 +23,15 @@ npx wrangler d1 migrations apply aegis-telemetry --local
 npx wrangler d1 migrations apply aegis-telemetry
 ```
 
-For local development, copy `.dev.vars.example` to `.dev.vars` and set `ORIGIN_URL` only when a protected origin is available:
+Choose the dashboard password. Until it is set, the dashboard answers 503:
+
+```powershell
+npx wrangler secret put DASHBOARD_PASSWORD
+```
+
+The browser asks for a username too; any value works.
+
+For local development, copy `.dev.vars.example` to `.dev.vars`, change `DASHBOARD_PASSWORD`, and set `ORIGIN_URL` only when a protected origin is available:
 
 ```powershell
 npm run dev
@@ -41,7 +49,7 @@ Run the request simulator against a local or deployed worker:
 node scripts/attack_sim.mjs http://localhost:8787
 # Or use the deployment URL:
 $env:BASE_URL="https://aegis-edge.example.workers.dev"; node scripts/attack_sim.mjs
-curl http://localhost:8787/_aegis/stats
+curl -u admin http://localhost:8787/_aegis/stats
 ```
 
 The simulator sends canary-path, SQL injection, traversal, and automated-client traffic. Suspicious requests receive a cached, endpoint-specific JSON response with HTTP 200 while the event is written asynchronously to D1.

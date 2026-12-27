@@ -5,6 +5,8 @@ compatibility_date = "2026-11-01"
 [assets]
 directory = "./public"
 binding = "ASSETS"
+# Without this, Cloudflare serves the dashboard before the Worker can ask for a login.
+run_worker_first = true
 
 [ai]
 binding = "AI"
@@ -21,6 +23,8 @@ binding = "DB"
 database_name = "aegis-telemetry"
 database_id = "aae8f996-4f42-4875-bcd6-412193a998d2"
 migrations_dir = "migrations"
+
+# Required to open the dashboard: `wrangler secret put DASHBOARD_PASSWORD`.
 
 # Set this in the dashboard or with `wrangler secret put ORIGIN_URL`.
 # Requests below the threat threshold are proxied to this URL.

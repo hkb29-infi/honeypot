@@ -1,2 +1,5 @@
+# Password for the local dashboard. Any username works.
+DASHBOARD_PASSWORD=change-me
+
 # Optional local origin for legitimate requests.
 ORIGIN_URL=http://localhost:8788
