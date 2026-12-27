@@ -31,7 +31,9 @@ npm run dev
 
 The default threat threshold is 50 and can be changed with `THREAT_THRESHOLD`. Set `ORIGIN_URL` as a Wrangler secret or dashboard variable in deployed environments; do not commit credentials or origin URLs containing credentials.
 
-The decoy uses Cloudflare Workers AI model `@cf/google/gemma-4-26b-a4b-it`. The previously used `@cf/meta/llama-3.1-8b-instruct` model was deprecated and causes Workers AI error 5028.
+Decoys are written by the Cloudflare Workers AI model `@cf/meta/llama-4-scout-17b-16e-instruct`. The previously used `@cf/meta/llama-3.1-8b-instruct` model was deprecated and causes Workers AI error 5028.
+
+Each decoy is checked against a schema inferred from the path in `src/decoy-schema.ts`. For example, `/api/v1/users` returns a list of users and `/api/v1/orders/42` returns order 42. If the model fails, takes longer than 8 seconds or returns data that doesn't fit, the Worker fills in the same schema itself, so the probe still gets a believable HTTP 200. Decoys are cached for 10 minutes.
 
 ## Demo
 

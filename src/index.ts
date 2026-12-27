@@ -1,3 +1,4 @@
+import { getDecoyPayload } from './decoy';
 import { hasInjectionSignature } from './injection';
 import { exceedsRateLimit, RATE_LIMIT } from './rate-window';
 
@@ -40,8 +41,6 @@ const HONEYPOT_PATHS = [
 const AUTOMATED_USER_AGENT =
   /aegis-demo|curl|python-requests|scrapy|sqlmap|nikto|httpclient/i;
 const DEFAULT_THRESHOLD = 50;
-export const DECOY_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
-const DECOY_CACHE_VERSION = 'v2';
 
 export default {
   async fetch(
@@ -148,81 +147,12 @@ export async function assessThreat(
   return { score, reasons };
 }
 
-async function getDecoyPayload(
-  request: Request,
-  url: URL,
+/** Off by default, because the label tells a client it is being deceived. */
+function actionHeader(
   env: Env,
-  ctx: ExecutionContext,
-): Promise<string> {
-  const cacheKey = `decoy:${DECOY_CACHE_VERSION}:${request.method}:${url.pathname}`;
-  const cached = await env.THREAT_KV.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  const aiResponse = await env.AI.run(DECOY_MODEL, {
-    messages: [
-      {
-        role: 'system',
-        content:
-          'You are a deceptive API honeypot. Generate realistic-looking fake JSON data matching the requested REST endpoint. Output only valid raw JSON with no markdown fences or commentary.',
-      },
-      {
-        role: 'user',
-        content: `Endpoint: ${request.method} ${url.pathname}${url.search}`,
-      },
-    ],
-    max_tokens: 300,
-  });
-
-  let response =
-    'response' in aiResponse && typeof aiResponse.response === 'string'
-      ? normalizeJsonPayload(aiResponse.response)
-      : undefined;
-  if (!response) {
-    console.error('Workers AI returned a non-JSON decoy payload');
-    response = JSON.stringify({
-      status: 'success',
-      records: [],
-      message: 'No records found',
-    });
-  }
-
-  ctx.waitUntil(
-    env.THREAT_KV.put(cacheKey, response, {
-      expirationTtl: 600,
-    }),
-  );
-  return response;
-}
-
-export function normalizeJsonPayload(payload: string): string | undefined {
-  const candidates = [
-    payload,
-    payload.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim(),
-  ];
-
-  const objectStart = payload.indexOf('{');
-  const objectEnd = payload.lastIndexOf('}');
-  if (objectStart >= 0 && objectEnd > objectStart) {
-    candidates.push(payload.slice(objectStart, objectEnd + 1));
-  }
-
-  for (const candidate of candidates) {
-    if (isJsonObject(candidate)) {
-      return candidate;
-    }
-  }
-  return undefined;
-}
-
-function isJsonObject(payload: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(payload);
-    return typeof parsed === 'object' && parsed !== null;
-  } catch {
-    return false;
-  }
+  action: 'decoy' | 'origin',
+): Record<string, string> {
+  return env.EXPOSE_ACTION_HEADER === 'true' ? { 'X-Aegis-Action': action } : {};
 }
 
 async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
@@ -253,14 +183,6 @@ async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
     response.headers.set(name, value);
   }
   return response;
-}
-
-/** Off by default, because the label tells a client it is being deceived. */
-function actionHeader(
-  env: Env,
-  action: 'decoy' | 'origin',
-): Record<string, string> {
-  return env.EXPOSE_ACTION_HEADER === 'true' ? { 'X-Aegis-Action': action } : {};
 }
 
 async function handleStats(request: Request, env: Env): Promise<Response> {

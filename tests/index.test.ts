@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import worker, {
-  assessThreat,
-  DECOY_MODEL,
-  normalizeJsonPayload,
-} from '../src/index';
+import { DECOY_MODEL, normalizeJsonPayload } from '../src/decoy';
+import worker, { assessThreat } from '../src/index';
 
 function createKv(values: Record<string, string> = {}): KVNamespace {
   const store = new Map(Object.entries(values));
