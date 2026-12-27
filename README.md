@@ -6,7 +6,7 @@ Aegis Edge is a three-stage Cloudflare deception pipeline:
 2. **Proxy legitimate traffic** to `ORIGIN_URL` while routing suspicious traffic to a stateful AI decoy. When `ORIGIN_URL` is not configured, a small local catalog response is returned for demos.
 3. **Record attacks** in D1 and expose the last 25 events through `/_aegis/stats` for a SOC dashboard.
 
-The root URL serves the dark-mode SOC dashboard from `public/index.html`. It polls `/_aegis/stats` every two seconds and displays the all-time total, attacker IPs, countries and ASNs, trigger badges, and the decoy payload. Both URLs ask for `DASHBOARD_PASSWORD`, because the log holds visitor IPs.
+`/_aegis/` serves the dark-mode SOC dashboard from `public/index.html`. It polls `/_aegis/stats` every two seconds and displays the all-time total, attacker IPs, countries, ASNs and Cloudflare locations, trigger badges, and the decoy payload. Every other path, including `/`, belongs to the protected site.
 
 ## Setup
 
@@ -20,16 +20,23 @@ Replace the placeholder IDs in `wrangler.toml` with the IDs returned by Wrangler
 
 ```powershell
 npx wrangler d1 migrations apply aegis-telemetry --local
-npx wrangler d1 migrations apply aegis-telemetry
+npx wrangler d1 migrations apply aegis-telemetry --remote
 ```
 
-Choose the dashboard password. Until it is set, the dashboard answers 503:
+Apply new migrations before deploying a new version of the Worker, because it writes to the new columns.
+
+Choose the dashboard password. Until it is set, nobody can sign in:
 
 ```powershell
 npx wrangler secret put DASHBOARD_PASSWORD
 ```
 
-The browser asks for a username too; any value works.
+Signing in at `/_aegis/` sets a signed cookie that lasts 8 hours. Changing the password ends every session. After 5 attempts in 5 minutes, an IP has to wait; correct passwords count as attempts too. Scripts ask for a token instead, and get `401` from `/_aegis/stats` without one:
+
+```sh
+TOKEN=$(curl -s -H 'Accept: application/json' --data-urlencode "password=$DASHBOARD_PASSWORD" https://aegis-edge.example.workers.dev/_aegis/login | jq -r .token)
+curl -H "Authorization: Bearer $TOKEN" https://aegis-edge.example.workers.dev/_aegis/stats
+```
 
 For local development, copy `.dev.vars.example` to `.dev.vars`, change `DASHBOARD_PASSWORD`, and set `ORIGIN_URL` only when a protected origin is available:
 
@@ -67,7 +74,6 @@ Run the request simulator against a local or deployed worker:
 node scripts/attack_sim.mjs http://localhost:8787
 # Or use the deployment URL:
 $env:BASE_URL="https://aegis-edge.example.workers.dev"; node scripts/attack_sim.mjs
-curl -u admin http://localhost:8787/_aegis/stats
 ```
 
 The simulator sends canary-path, SQL injection, traversal, and automated-client traffic. Suspicious requests receive a cached, endpoint-specific JSON response with HTTP 200 while the event is written asynchronously to D1.
@@ -80,7 +86,7 @@ To demonstrate legitimate routing, omit `X-Aegis-Demo` and use an ordinary endpo
 curl.exe -i "https://aegis-edge.example.workers.dev/catalog"
 ```
 
-To see how each request was routed, set `EXPOSE_ACTION_HEADER=true` in `.dev.vars`. Responses then include `X-Aegis-Action: origin` or `X-Aegis-Action: decoy`. Leave it unset in production, because the header tells an attacker that the data is fake. Suspicious demo traffic appears in the SOC dashboard; legitimate traffic is not written to `attack_logs`.
+Responses carry no header that tells a decoy from a real response. To see how a request was routed, check the dashboard. Suspicious demo traffic appears in the SOC dashboard; legitimate traffic is not written to `attack_logs`.
 
 ## Validation
 

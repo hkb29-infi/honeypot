@@ -1,8 +1,5 @@
-# Password for the local dashboard. Any username works.
+# Password for the local dashboard.
 DASHBOARD_PASSWORD=change-me
 
 # Optional local origin for legitimate requests.
 ORIGIN_URL=http://localhost:8788
-
-# Label responses with X-Aegis-Action. Never enable this in production.
-EXPOSE_ACTION_HEADER=true

@@ -30,6 +30,9 @@
     h1 span { color: var(--cyan); }
     .status { color: var(--cyan); }
     .status::before { content: "●"; margin-right: 8px; }
+    .session { display: flex; align-items: center; gap: 16px; }
+    button { font: inherit; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+    button:hover { color: var(--text); }
     .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
     .card, .panel { background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px solid var(--line); border-radius: 12px; }
     .card { padding: 18px; }
@@ -43,6 +46,7 @@
     th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
     th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
     td { font-size: 12px; }
+    td:last-child { white-space: normal; min-width: 180px; }
     .threat { color: var(--red); font-weight: 700; }
     .path { color: var(--yellow); }
     .badge { display: inline-block; padding: 3px 7px; margin: 2px; border: 1px solid #2d5866; border-radius: 99px; color: var(--cyan); font-size: 10px; }
@@ -60,7 +64,10 @@
   <main>
     <header>
       <div><h1><span>AEGIS</span> EDGE / SOC</h1><div class="label">Edge deception telemetry console</div></div>
-      <div class="status" id="status">LIVE · polling every 2s</div>
+      <div class="session">
+        <span class="status" id="status">LIVE · polling every 2s</span>
+        <form method="post" action="/_aegis/logout"><button>Sign out</button></form>
+      </div>
     </header>
     <section class="stats">
       <div class="card"><span class="label">Trapped attacks</span><strong class="value" id="total">0</strong></div>
@@ -73,8 +80,8 @@
         <h2>Intercepted activity</h2>
         <div class="events">
           <table>
-            <thead><tr><th>Time</th><th>Source</th><th>ASN</th><th>Probe</th><th>Score</th><th>Triggers</th></tr></thead>
-            <tbody id="events"><tr><td class="empty" colspan="6">Waiting for telemetry…</td></tr></tbody>
+            <thead><tr><th>Time</th><th>Source</th><th>ASN</th><th>Edge</th><th>Probe</th><th>Score</th><th>Triggers</th></tr></thead>
+            <tbody id="events"><tr><td class="empty" colspan="7">Waiting for telemetry…</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -98,10 +105,11 @@
           <td>${escapeHtml(new Date(`${row.timestamp}Z`).toLocaleTimeString())}</td>
           <td>${escapeHtml(row.ip)} / ${escapeHtml(row.country || 'XX')}</td>
           <td>${row.asn ? `AS${escapeHtml(row.asn)}` : '—'}</td>
+          <td${row.request_id ? ` title="Ray ID ${escapeHtml(row.request_id)}"` : ''}>${escapeHtml(row.colo || '—')}</td>
           <td class="path">${escapeHtml(row.method)} ${escapeHtml(row.path)}</td>
           <td class="threat">${escapeHtml(row.threat_score)}</td>
           <td>${String(row.reason || '').split('; ').map((reason) => `<span class="badge">${escapeHtml(reason)}</span>`).join('')}</td>
-        </tr>`).join('') : '<tr><td class="empty" colspan="6">No attacks recorded yet.</td></tr>';
+        </tr>`).join('') : '<tr><td class="empty" colspan="7">No attacks recorded yet.</td></tr>';
       if (rows[0] && rows[0].id !== latestId) {
         latestId = rows[0].id;
         try { $('payload').textContent = JSON.stringify(JSON.parse(rows[0].decoy_served), null, 2); }
@@ -114,6 +122,7 @@
     async function poll() {
       try {
         const response = await fetch('/_aegis/stats', { cache: 'no-store' });
+        if (response.status === 401) return location.reload(); // Shows the sign-in page.
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const { intercepted, total } = await response.json();
         render(intercepted, total);

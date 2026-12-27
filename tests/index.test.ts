@@ -112,13 +112,11 @@ describe('worker routing', () => {
         AI_BREAKER: {} as Env['AI_BREAKER'],
         DB: {} as D1Database,
         ASSETS: {} as Fetcher,
-        EXPOSE_ACTION_HEADER: 'true',
       },
       createExecutionContext(),
     );
 
     expect(response.status).toBe(200);
-    expect(response.headers.get('X-Aegis-Action')).toBe('origin');
     await expect(response.json()).resolves.toMatchObject({ ok: true });
   });
 });

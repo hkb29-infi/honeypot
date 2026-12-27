@@ -16,7 +16,7 @@ function memoryKv() {
 
 const ctx = { waitUntil: vi.fn() } as unknown as ExecutionContext;
 
-describe('X-Aegis-Action header', () => {
+describe('response headers', () => {
   const env = {
     THREAT_KV: memoryKv(),
     AI_BREAKER: memoryNamespace(AiCircuitBreaker),
@@ -25,7 +25,7 @@ describe('X-Aegis-Action header', () => {
     DB: { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) },
   } as unknown as Env;
 
-  it.each(['/admin', '/catalog'])('is hidden by default on %s', async (path) => {
+  it.each(['/admin', '/catalog'])('on %s do not give a decoy away', async (path) => {
     const response = await worker.fetch(
       new Request(`https://example.test${path}`, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
@@ -34,6 +34,8 @@ describe('X-Aegis-Action header', () => {
       ctx,
     );
     expect(response.status).toBe(200);
-    expect(response.headers.has('X-Aegis-Action')).toBe(false);
+    const names: string[] = [];
+    response.headers.forEach((_, name) => names.push(name));
+    expect(names.filter((name) => name.startsWith('x-'))).toEqual([]);
   });
 });
