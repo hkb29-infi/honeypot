@@ -1,3 +1,4 @@
+import { handleLogin, handleLogout, isSignedIn, loginPage, NO_STORE } from './auth';
 import { isCanaryPath } from './canary';
 import type { AiCircuitBreaker } from './circuit-breaker';
 import { getDecoyPayload } from './decoy';
@@ -25,8 +26,6 @@ export interface Env {
   DASHBOARD_PASSWORD?: string;
   ORIGIN_URL?: string;
   THREAT_THRESHOLD?: string;
-  /** Set to "true" to label responses with X-Aegis-Action. */
-  EXPOSE_ACTION_HEADER?: string;
 }
 
 interface RequestCf {
@@ -59,14 +58,8 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === '/' || url.pathname === '/_aegis/stats') {
-      const denied = await requireDashboardLogin(request, env);
-      if (denied) {
-        return denied;
-      }
-      return url.pathname === '/'
-        ? env.ASSETS.fetch(request)
-        : handleStats(request, env);
+    if (url.pathname === '/_aegis' || url.pathname.startsWith('/_aegis/')) {
+      return handleDashboard(request, url, env);
     }
 
     const threshold = parseThreshold(env.THREAT_THRESHOLD);
@@ -77,40 +70,50 @@ export default {
     }
 
     const decoyPayload = await getDecoyPayload(request, url, env, ctx);
-    const cf = (request as CloudflareRequest).cf ?? {};
-    const ip = request.headers.get('CF-Connecting-IP') ?? '127.0.0.1';
-
-    ctx.waitUntil(
-      env.DB.prepare(
-        `INSERT INTO attack_logs
-          (ip, country, asn, method, path, reason, threat_score, decoy_served)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-        .bind(
-          ip,
-          cf.country ?? 'XX',
-          cf.asn ?? 0,
-          request.method,
-          url.pathname,
-          assessment.reasons.join('; '),
-          assessment.score,
-          decoyPayload,
-        )
-        .run()
-        .catch((error) => console.error('Could not log attack', error)),
-    );
+    ctx.waitUntil(logAttack(request, url, env, assessment, decoyPayload));
 
     return new Response(decoyPayload, {
       status: 200,
       headers: {
         'Content-Type': 'application/json',
         'Cache-Control': 'no-store',
-        'X-Powered-By': 'Express',
-        ...actionHeader(env, 'decoy'),
       },
     });
   },
 };
+
+async function logAttack(
+  request: Request,
+  url: URL,
+  env: Env,
+  assessment: ThreatAssessment,
+  decoyServed: string,
+): Promise<void> {
+  const cf = (request as CloudflareRequest).cf ?? {};
+  try {
+    await env.DB.prepare(
+      `INSERT INTO attack_logs
+        (ip, country, asn, colo, request_id, method, path, reason, threat_score,
+         decoy_served)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        request.headers.get('CF-Connecting-IP') ?? '127.0.0.1',
+        cf.country ?? 'XX',
+        cf.asn ?? 0,
+        cf.colo ?? null,
+        request.headers.get('CF-Ray'),
+        request.method,
+        url.pathname,
+        assessment.reasons.join('; '),
+        assessment.score,
+        decoyServed,
+      )
+      .run();
+  } catch (error) {
+    console.error('Could not log attack', error);
+  }
+}
 
 /**
  * Adds up the signals, cheapest first. Reading the body and calling the rate
@@ -178,28 +181,17 @@ export async function assessThreat(
   return { score, reasons };
 }
 
-/** Off by default, because the label tells a client it is being deceived. */
-function actionHeader(
-  env: Env,
-  action: 'decoy' | 'origin',
-): Record<string, string> {
-  return env.EXPOSE_ACTION_HEADER === 'true' ? { 'X-Aegis-Action': action } : {};
-}
-
 async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
   if (!env.ORIGIN_URL) {
     const cf = (request as CloudflareRequest).cf ?? {};
-    return Response.json(
-      {
-        ok: true,
-        message: 'Legitimate request verified at Cloudflare Edge',
-        edge_colo: cf.colo ?? 'LOCAL',
-        data: {
-          items: ['Public Catalog Item A', 'Public Catalog Item B'],
-        },
+    return Response.json({
+      ok: true,
+      message: 'Legitimate request verified at Cloudflare Edge',
+      edge_colo: cf.colo ?? 'LOCAL',
+      data: {
+        items: ['Public Catalog Item A', 'Public Catalog Item B'],
       },
-      { headers: actionHeader(env, 'origin') },
-    );
+    });
   }
 
   const originUrl = new URL(request.url);
@@ -208,79 +200,50 @@ async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
   originUrl.host = configuredOrigin.host;
   originUrl.username = configuredOrigin.username;
   originUrl.password = configuredOrigin.password;
-  const originResponse = await fetch(new Request(originUrl, request));
-  const response = new Response(originResponse.body, originResponse);
-  for (const [name, value] of Object.entries(actionHeader(env, 'origin'))) {
-    response.headers.set(name, value);
+  return fetch(new Request(originUrl, request));
+}
+
+/** Serves the dashboard. Nothing under /_aegis/ is scored or sent to the origin. */
+async function handleDashboard(request: Request, url: URL, env: Env): Promise<Response> {
+  switch (url.pathname) {
+    case '/_aegis':
+      return Response.redirect(new URL('/_aegis/', url).toString(), 308);
+    case '/_aegis/login':
+      return handleLogin(request, env);
+    case '/_aegis/logout':
+      return handleLogout(request);
   }
+
+  const signedIn = await isSignedIn(request, env);
+  if (url.pathname === '/_aegis/stats') {
+    return signedIn
+      ? handleStats(request, env)
+      : Response.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
+  }
+  if (!signedIn) {
+    return loginPage();
+  }
+  if (url.pathname !== '/_aegis/') {
+    return new Response('Not found', { status: 404, headers: NO_STORE });
+  }
+  const page = await env.ASSETS.fetch(new URL('/', url));
+  const response = new Response(page.body, page);
+  response.headers.set('Cache-Control', 'no-store');
+  response.headers.set('X-Frame-Options', 'DENY');
   return response;
 }
 
-/** Returns the response that refuses the request, or undefined if it may pass. */
-async function requireDashboardLogin(
-  request: Request,
-  env: Env,
-): Promise<Response | undefined> {
-  const headers = { 'Cache-Control': 'no-store' };
-  if (!env.DASHBOARD_PASSWORD) {
-    console.error('DASHBOARD_PASSWORD is not set, so the dashboard is closed');
-    return new Response('Unavailable', { status: 503, headers });
-  }
-  const password = readBasicPassword(request.headers.get('Authorization'));
-  if (
-    password !== undefined &&
-    (await secretsMatch(password, env.DASHBOARD_PASSWORD))
-  ) {
-    return undefined;
-  }
-  return new Response('Login required', {
-    status: 401,
-    headers: {
-      ...headers,
-      'WWW-Authenticate': 'Basic realm="Restricted", charset="UTF-8"',
-    },
-  });
-}
-
-/** Reads the password from HTTP Basic credentials. Any username is accepted. */
-function readBasicPassword(header: string | null): string | undefined {
-  const encoded = header?.match(/^Basic\s+(\S+)$/i)?.[1];
-  if (!encoded) {
-    return undefined;
-  }
-  try {
-    const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-    const credentials = new TextDecoder().decode(bytes);
-    const separator = credentials.indexOf(':');
-    return separator < 0 ? undefined : credentials.slice(separator + 1);
-  } catch {
-    return undefined; // Not valid base64.
-  }
-}
-
-/** Compares digests, so timing reveals neither the length nor the content. */
-async function secretsMatch(a: string, b: string): Promise<boolean> {
-  const encoder = new TextEncoder();
-  const [left, right] = (
-    await Promise.all(
-      [a, b].map((text) => crypto.subtle.digest('SHA-256', encoder.encode(text))),
-    )
-  ).map((digest) => new Uint8Array(digest));
-  return left.reduce((diff, byte, i) => diff | (byte ^ right[i]), 0) === 0;
-}
-
 async function handleStats(request: Request, env: Env): Promise<Response> {
-  const headers = { 'Cache-Control': 'no-store' };
   if (request.method !== 'GET') {
     return Response.json(
       { error: 'Method not allowed' },
-      { status: 405, headers: { ...headers, Allow: 'GET' } },
+      { status: 405, headers: { ...NO_STORE, Allow: 'GET' } },
     );
   }
 
   const { results } = await env.DB.prepare(
-    `SELECT id, timestamp, ip, country, asn, method, path, reason,
-            threat_score, decoy_served
+    `SELECT id, timestamp, ip, country, asn, colo, request_id, method, path,
+            reason, threat_score, mode, decoy_served
      FROM attack_logs
      ORDER BY id DESC
      LIMIT 25`,
@@ -289,7 +252,7 @@ async function handleStats(request: Request, env: Env): Promise<Response> {
   // all-time total. COUNT(*) would read the whole table on every poll.
   return Response.json(
     { status: 'active', total: results[0]?.id ?? 0, intercepted: results },
-    { headers },
+    { headers: NO_STORE },
   );
 }
 
