@@ -1,6 +1,7 @@
+import { isCanaryPath } from './canary';
 import type { AiCircuitBreaker } from './circuit-breaker';
 import { getDecoyPayload } from './decoy';
-import { hasInjectionSignature } from './injection';
+import { hasInjectionInBody, hasInjectionInUrl } from './injection';
 import {
   ASSET_RATE_LIMIT,
   checkRate,
@@ -46,13 +47,6 @@ type CloudflareRequest = Request & {
   cf?: RequestCf;
 };
 
-const HONEYPOT_PATHS = [
-  '/admin',
-  '/.env',
-  '/wp-login.php',
-  '/api/v1/debug',
-  '/api/v1/users/dump',
-];
 const AUTOMATED_USER_AGENT =
   /aegis-demo|curl|python-requests|scrapy|sqlmap|nikto|httpclient/i;
 const DEFAULT_THRESHOLD = 50;
@@ -119,9 +113,9 @@ export default {
 };
 
 /**
- * Adds up the signals. The rate tracker costs a Durable Object call, so it is
- * only asked when the free signals don't already reach the threshold. Those
- * requests are diverted either way, and aren't counted towards the rate.
+ * Adds up the signals, cheapest first. Reading the body and calling the rate
+ * tracker's Durable Object are skipped once the score reaches the threshold.
+ * Those requests are diverted either way, and aren't counted towards the rate.
  */
 export async function assessThreat(
   request: Request,
@@ -136,7 +130,7 @@ export async function assessThreat(
   let score = 0;
   const reasons: string[] = [];
 
-  if (HONEYPOT_PATHS.some((path) => url.pathname.startsWith(path))) {
+  if (isCanaryPath(url.pathname)) {
     score += 80;
     reasons.push('Probed canary/restricted path');
   }
@@ -151,14 +145,19 @@ export async function assessThreat(
     reasons.push('Aegis demo signal');
   }
 
-  if (hasInjectionSignature(url.searchParams)) {
+  if (hasInjectionInUrl(url)) {
     score += 90;
-    reasons.push('Injection/Traversal signature in query');
+    reasons.push('Injection/Traversal signature in URL');
   }
 
   if (cf.botManagement?.score !== undefined && cf.botManagement.score < 30) {
     score += 30;
     reasons.push(`Cloudflare bot score: ${cf.botManagement.score}`);
+  }
+
+  if (score < threshold && (await hasInjectionInBody(request))) {
+    score += 90;
+    reasons.push('Injection/Traversal signature in body');
   }
 
   if (score < threshold) {

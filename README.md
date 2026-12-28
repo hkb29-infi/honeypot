@@ -45,6 +45,12 @@ Each decoy is checked against a schema inferred from the path in `src/decoy-sche
 
 A circuit breaker (`src/circuit-breaker.ts`) stops calling a failing model. After 5 errors or timeouts in a row, every decoy comes from the fallback for 30 seconds. Then one trial call decides whether to resume. A reply that doesn't fit the schema isn't counted, because a visitor's path could provoke one. A trial that doesn't report back within 13 seconds gives up its place to the next caller. The breaker is a single Durable Object, so all locations share it, but a decoy that isn't cached may wait for a call to another region. If the breaker can't be reached within a second, the fallback is used.
 
+### Injection and traversal checks
+
+`src/injection.ts` checks the path, the query, and JSON and form bodies for SQL injection and path traversal. Values are URL-decoded up to 3 times. At most 16 KB of a body is read, whatever its `Content-Length` says, and the request is still forwarded whole. `tests/injection.test.ts` lists the attacks that must be caught and the innocent look-alikes that must not.
+
+Request headers, other body types, compressed bodies and anything past the first 16 KB are not checked. Signatures can't catch every payload, so the origin still needs its own protection.
+
 ### Rate tracking
 
 Each client IP has its own Durable Object (`src/rate-limiter.ts`) that stores the times of its recent requests. The object handles one request at a time, so a concurrent burst is counted exactly. An IPv6 client is counted by its /64 network, because it can usually pick any address in it. An alarm deletes the data once the window is empty.
