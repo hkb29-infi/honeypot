@@ -10,14 +10,14 @@ import { decodings, paramStrings, readBodyStrings } from './request-text';
  */
 const SQL_SIGNATURES = [
   // Quote breakout and comparison: ' OR 1=1, ') OR ('1'='1, " AND "a" LIKE "a
-  /['"`]\)* ?(?:or|and|xor|\|\||&&) ?\(* ?(?:not )?['"`]?[\w.@]*['"`]?\)* ?(?:=|<|>|!=|like ['"%])/i,
+  /['"`]\)* ?(?:or|and|xor|\|\||&&) ?\(* ?(?:not )?['"`]?[\w.@]*['"`]?\)* ?(?:=|<|>|!=|like ['"%]|is (?:not )?null\b)/i,
   // The same with the rest commented out: ' OR true--
   /['"`]\)* ?(?:or|and) ?\(*(?:\d+|true|not \w+)\)* ?(?:--|#)/i,
   // Quote breakout into a function or subquery: ' AND ASCII(SUBSTR(...
   /['"`\d]\)* ?(?:or|and|\|\||&&) ?\(*(?:exists|ascii|ord|substr|substring|length|char|if|sleep|benchmark) ?\(/i,
   /['"`\d]\)* ?(?:or|and|\|\||&&) ?\(+ ?select /i,
   // Tautologies without a breakout: 1 OR 1=1, 1 AND 1=2, 1 OR 'a'='a'
-  /\bor \(*\d+\)* ?(?:=|<|>|like) ?\(*\d/i,
+  /\bor \(*\d+\)* ?(?:(?:=|<|>|like) ?\(*\d|is (?:not )?null\b)/i,
   /\band \(*(?:1 ?= ?\d|(\d+) ?= ?\1\b)/i,
   /\b(?:or|and) ?(['"])([^'"]{0,20})\1 ?= ?\1\2/i,
   /\bhaving \d+ ?= ?\d/i,
@@ -27,7 +27,7 @@ const SQL_SIGNATURES = [
   /\bunion all \(* ?select\b/i,
   /^union (?:distinct )?select\b/i,
   // Column count probes: 1' ORDER BY 5--
-  /['"`\d]\)* order by \d+ ?(?:--|#|$)/i,
+  /['"`\d]\)* (?:order|group) by \d+ ?(?:--|#|$)/i,
   // Stacked statements: 1; DROP TABLE users
   /; ?(?:drop|truncate|alter|create) (?:table|database|schema)\b/i,
   /; ?(?:insert into [\w."`]+ ?(?:\(|values|select)|delete from [\w."`]+ ?(?:where|;|--|$))/i,
@@ -42,8 +42,11 @@ const SQL_SIGNATURES = [
   /\bfrom (?:information_schema\.|sqlite_master\b|pg_catalog\.|sysobjects\b)/i,
 ];
 
-/** A comment that cuts off the rest of the query: admin'--, 1' #, x')-- - */
-const TRAILING_COMMENT = /(['"`])\)* ?;? ?(?:--|#|\/\*)[ +-]*$/;
+/**
+ * A quote and a comment that cuts off the rest of the query: admin'-- x, 1' #.
+ * "#" and "/*" only count at the end, because text often has them elsewhere.
+ */
+const COMMENT_AFTER_QUOTE = /(['"`])\)* ?;? ?(?:--|(?:#|\/\*)[ +-]*$)/g;
 const NUMERIC_COMMENT = /^\d+\)* ?;? ?--[ +-]*$/;
 
 /** A whole value that names a sensitive file: /etc/passwd, file:///etc/shadow */
@@ -55,7 +58,7 @@ const DEEP_TRAVERSAL =
   /(?:\.\.;?[/\\]+){2}|\.\.;?[/\\]+(?:etc|proc|windows|\.env)\b/i;
 
 /** Skips values without a character or word that any signature needs. */
-const WORTH_CHECKING = /['"`;=<>()#|/\\\0]|--|union|select|from/i;
+const WORTH_CHECKING = /['"`;=<>()#|/\\\0]|--|union|select|from|null/i;
 
 type Source = 'path' | 'query' | 'body';
 
@@ -112,7 +115,27 @@ function isInjection(raw: string, source: Source): boolean {
   if (NUMERIC_COMMENT.test(sql) || SQL_SIGNATURES.some((signature) => signature.test(sql))) {
     return true;
   }
-  // The quote before the comment has to be unpaired, unlike in: the 'best' --
-  const quote = TRAILING_COMMENT.exec(sql)?.[1];
-  return quote !== undefined && sql.split(quote).length % 2 === 0;
+  return hasUnpairedQuoteBeforeComment(sql);
+}
+
+/**
+ * The quote before the comment has to be unpaired, unlike in: the 'best' --
+ * really. Apostrophes inside words, as in O'Brien, don't count. Goes through the
+ * text once, so many matches can't make it slow.
+ */
+function hasUnpairedQuoteBeforeComment(sql: string): boolean {
+  const text = sql.replace(/(\w)'(?=\w)/g, '$1_');
+  const counts: Record<string, number> = { "'": 0, '"': 0, '`': 0 };
+  let position = 0;
+  for (const match of text.matchAll(COMMENT_AFTER_QUOTE)) {
+    for (; position <= match.index; position++) {
+      if (text[position] in counts) {
+        counts[text[position]]++;
+      }
+    }
+    if (counts[match[1]] % 2 === 1) {
+      return true;
+    }
+  }
+  return false;
 }

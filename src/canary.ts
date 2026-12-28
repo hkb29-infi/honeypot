@@ -3,6 +3,8 @@ import { decodings } from './request-text';
 /** Paths that nobody has a good reason to open, each including its subpaths. */
 const CANARY_PATHS = [
   '/admin',
+  '/admin.php',
+  '/administrator',
   '/.env',
   '/wp-login.php',
   '/api/v1/debug',
@@ -18,7 +20,7 @@ export function isCanaryPath(pathname: string): boolean {
       .replace(/\/(?:\.?\/)+/g, '/');
     return (
       CANARY_PATHS.some((canary) => path === canary || path.startsWith(`${canary}/`)) ||
-      path.startsWith('/.env.')
+      /^\/\.env[.~_-]/.test(path) // Backups, such as /.env.local and /.env_old
     );
   });
 }

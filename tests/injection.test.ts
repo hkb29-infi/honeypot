@@ -33,6 +33,12 @@ const SQL_ATTACKS = [
   "admin' -- -",
   "admin'#",
   "admin'/*",
+  "admin'-- x",
+  "admin' -- x",
+  "O'Brien'-- x",
+  "' GROUP BY 1--",
+  "' OR 1 IS NOT NULL --",
+  '1 OR 1 IS NOT NULL',
   '1--',
   '1 UNION SELECT a',
   "' UNION SELECT username, password FROM users",
@@ -79,6 +85,9 @@ const INNOCENT = [
   'user=admin--',
   "She said 'yes' -- really",
   "the 'best' --",
+  "don't say 'yes' -- really",
+  "it's fine -- isn't it?",
+  'the value is not null',
   'a "quoted" word; then more',
   "Is it 'on' or 'off'?",
   'summer--sale',
@@ -197,6 +206,10 @@ describe('bodies', () => {
     const attack = `{"user":"' OR 1=1 --","pad":"${'x'.repeat(20_000)}"}`;
     expect(await hasInjectionInBody(post(attack, 'application/json'))).toBe(true);
     expect(await hasInjectionInBody(post(`{"user":"' OR 1=1`, 'application/json'))).toBe(true);
+    const escaped = `{"u":"\\u0027 or \\u0027a\\u0027=\\u0027a","pad":"${'x'.repeat(20_000)}"}`;
+    expect(await hasInjectionInBody(post(escaped, 'application/json'))).toBe(true);
+    const quoted = `{"u":"\\" or \\"a\\"=\\"a","pad":"${'x'.repeat(20_000)}"}`;
+    expect(await hasInjectionInBody(post(quoted, 'application/json'))).toBe(true);
     const prose = JSON.stringify({ a: 'select a plan', b: "O'Brien", pad: 'x'.repeat(20_000) });
     expect(await hasInjectionInBody(post(prose, 'application/json'))).toBe(false);
   });
@@ -215,7 +228,7 @@ describe('bodies', () => {
   });
 
   it('stays fast on hostile input', async () => {
-    const inputs = ["'", '/*', '%27', "' or ", '(', ' ', '1;', "'a'", '../', "or 'a'"]
+    const inputs = ["'", '/*', '%27', "' or ", '(', ' ', '1;', "'a'", '../', "or 'a'", "''--", "'' -- "]
       .map((part) => part.repeat(MAX_BODY_BYTES / part.length));
     const start = performance.now();
     for (const input of inputs) await inJson(input);
@@ -226,7 +239,7 @@ describe('bodies', () => {
 describe('canary paths', () => {
   it.each([
     '/admin', '/ADMIN', '/%61dmin', '/%2561dmin', '//admin', '/admin/', '/admin/users',
-    '/admin;x=1', '/.env', '/.env.local', '/.ENV', '/wp-login.php', '/api/v1/users/dump',
+    '/admin;x=1', '/admin.php', '/administrator/', '/.env~', '/.env-prod', '/.env_backup', '/.env', '/.env.local', '/.ENV', '/wp-login.php', '/api/v1/users/dump',
   ])('traps %s', (path) => expect(isCanaryPath(path)).toBe(true));
 
   it.each([

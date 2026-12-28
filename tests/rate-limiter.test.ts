@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assessThreat, type Env } from '../src/index';
-import { checkRate, RateLimiter, resetOverloadMemory } from '../src/rate-limiter';
+import { checkRate, clientKey, RateLimiter, resetOverloadMemory } from '../src/rate-limiter';
 import { memoryNamespace } from './support/durable-objects';
 
 const IP = '192.0.2.10';
@@ -74,6 +74,24 @@ describe('sliding rate window', () => {
     for (let i = 0; i < 16; i++) await browse(limiter);
     expect(await browse(limiter, '/catalog', '192.0.2.11')).toEqual(CLEAN);
   });
+
+  it('counts an IPv6 /64 network as one client', async () => {
+    const limiter = memoryNamespace(RateLimiter);
+    for (let i = 0; i < 15; i++) {
+      expect(await browse(limiter, '/catalog', `2001:db8:0:7::${i.toString(16)}`)).toEqual(CLEAN);
+    }
+    expect((await browse(limiter, '/catalog', '2001:db8:0:7:a:b:c:d')).score).toBe(60);
+    expect(await browse(limiter, '/catalog', '2001:db8:0:8::1')).toEqual(CLEAN);
+  });
+
+  it.each([
+    ['192.0.2.1', '192.0.2.1'],
+    ['2001:db8::1', '2001:db8:0:0::/64'],
+    ['2001:0DB8:0000:0000:1:2:3:4', '2001:db8:0:0::/64'],
+    ['2001:db8:1:2:3::', '2001:db8:1:2::/64'],
+    ['::1', '0:0:0:0::/64'],
+    ['::ffff:192.0.2.1', '::ffff:192.0.2.1'],
+  ])('counts %s as %s', (ip, key) => expect(clientKey(ip)).toBe(key));
 
   it('deletes its data once the window is empty', async () => {
     const limiter = memoryNamespace(RateLimiter);
