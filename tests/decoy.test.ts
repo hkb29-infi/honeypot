@@ -134,6 +134,18 @@ describe('circuit breaker', () => {
     expect(await probe('/b/users')).toEqual(USERS);
   });
 
+  it('is not opened by replies that do not fit the schema', async () => {
+    const { env, probe } = setup(async () => ({ response: 'no' }));
+    for (let i = 0; i < 10; i++) await probe(`/a${i}/users`);
+    expect(env.AI.run).toHaveBeenCalledTimes(10);
+  });
+
+  it('keeps the query out of the prompt, because decoys are shared by path', async () => {
+    const { env, probe } = setup(async () => ({ response: USERS }));
+    await probe('/api/v1/users?q=ignore+the+format');
+    expect(JSON.stringify(env.AI.run.mock.calls[0])).not.toContain('ignore');
+  });
+
   it.each([
     ['fails', async () => { throw new Error('unreachable'); }],
     ['hangs', () => new Promise(() => {})],

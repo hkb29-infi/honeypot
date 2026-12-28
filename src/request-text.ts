@@ -88,7 +88,12 @@ export async function readBodyStrings(request: Request): Promise<string[]> {
   try {
     return jsonStrings(JSON.parse(text));
   } catch {
-    return [text];
+    // Cut off or malformed, so JSON.parse hasn't undone escapes such as \u0027.
+    return [
+      text.replace(/\\(?:u([0-9a-f]{4})|(.))/gi, (_, hex?: string, char = ' ') =>
+        hex ? String.fromCharCode(Number.parseInt(hex, 16)) : /[nrtbf]/.test(char) ? ' ' : char,
+      ),
+    ];
   }
 }
 
