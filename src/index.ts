@@ -3,7 +3,14 @@ import { isCanaryPath } from './canary';
 import type { AiCircuitBreaker } from './circuit-breaker';
 import { getDecoyPayload } from './decoy';
 import { hasInjectionInBody, hasInjectionInUrl } from './injection';
-import { checkRate, clientKey, RATE_LIMIT, type RateLimiter } from './rate-limiter';
+import {
+  ASSET_RATE_LIMIT,
+  checkRate,
+  clientKey,
+  isAssetRequest,
+  RATE_LIMIT,
+  type RateLimiter,
+} from './rate-limiter';
 
 export { AiCircuitBreaker } from './circuit-breaker';
 export { RateLimiter } from './rate-limiter';
@@ -157,12 +164,15 @@ export async function assessThreat(
   }
 
   if (score < threshold) {
-    const verdict = await checkRate(env.RATE_LIMITER, clientKey(ip));
+    const isAsset = isAssetRequest(request.method, url.pathname);
+    const limit = isAsset ? ASSET_RATE_LIMIT : RATE_LIMIT;
+    const key = isAsset ? `assets:${clientKey(ip)}` : clientKey(ip);
+    const verdict = await checkRate(env.RATE_LIMITER, key, { limit });
     if (verdict === 'limited' || verdict === 'overloaded') {
       score += 60;
       reasons.push(
         verdict === 'limited'
-          ? `Rate anomaly (over ${RATE_LIMIT} req/min)`
+          ? `Rate anomaly (over ${limit} req/min)`
           : 'Rate anomaly (tracker overloaded by this IP)',
       );
     }
