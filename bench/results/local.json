@@ -1,0 +1,194 @@
+{
+  "kind": "local",
+  "date": "2026-12-28T04:40:08.358Z",
+  "machine": "Intel(R) Xeon(R) Processor @ 2.30GHz, 4 CPUs, Node v22.24.0, linux",
+  "seed": 1,
+  "speed": 5,
+  "aiDelayMs": 800,
+  "latency": [
+    {
+      "name": "Origin, without Aegis Edge",
+      "requests": 500,
+      "errors": 0,
+      "unexpected": 0,
+      "p50": 0.05434199999581324,
+      "p95": 0.11301799999637296,
+      "p99": 0.18374600000242935
+    },
+    {
+      "name": "Pass-through, returning IP",
+      "requests": 500,
+      "errors": 0,
+      "unexpected": 0,
+      "p50": 4.173317000000679,
+      "p95": 6.339024000000791,
+      "p99": 7.839883000000555
+    },
+    {
+      "name": "Pass-through, first request from an IP",
+      "requests": 500,
+      "errors": 0,
+      "unexpected": 0,
+      "p50": 6.3434459999989485,
+      "p95": 9.11608900000283,
+      "p99": 12.786737999995239
+    },
+    {
+      "name": "Decoy, KV cache hit",
+      "requests": 500,
+      "errors": 0,
+      "unexpected": 0,
+      "p50": 3.870565000004717,
+      "p95": 6.428018000005977,
+      "p99": 10.692992999996932
+    },
+    {
+      "name": "Decoy, cold (simulated AI, 800 ms)",
+      "requests": 200,
+      "errors": 0,
+      "unexpected": 0,
+      "p50": 848.2095150000023,
+      "p95": 865.688178000004,
+      "p99": 882.8245430000024
+    },
+    {
+      "name": "Decoy, fallback with the breaker open",
+      "requests": 500,
+      "errors": 0,
+      "unexpected": 0,
+      "p50": 6.160273000001325,
+      "p95": 17.98152900000423,
+      "p99": 25.609753999997338
+    }
+  ],
+  "bursts": [
+    {
+      "name": "One IP",
+      "requests": 1000,
+      "parallel": 100,
+      "errors": 0,
+      "reachedOrigin": 15,
+      "perSecond": 646.3107318595358,
+      "p50": 156.70016600000235,
+      "p95": 218.2501770000017,
+      "p99": 225.06740799999534
+    },
+    {
+      "name": "A new IP for each request",
+      "requests": 2000,
+      "parallel": 100,
+      "errors": 0,
+      "reachedOrigin": 2000,
+      "perSecond": 271.44961547857645,
+      "p50": 348.93280799999775,
+      "p95": 525.6869009999937,
+      "p99": 633.7998680000019
+    }
+  ],
+  "replay": [
+    {
+      "name": "Steady visitors",
+      "hostile": false,
+      "about": "A page every 10 to 40 s, each with 5 to 15 assets and 0 to 2 API calls",
+      "clients": 20,
+      "clientsDiverted": 0,
+      "requests": 1099,
+      "diverted": 0,
+      "errors": 0,
+      "slow": 0,
+      "cacheHits": 0,
+      "aiCalls": 0
+    },
+    {
+      "name": "Bursty page loads",
+      "hostile": false,
+      "about": "A page every 20 to 40 s, each loading 40 to 60 assets and 3 to 5 API calls at once",
+      "clients": 8,
+      "clientsDiverted": 3,
+      "requests": 1560,
+      "diverted": 5,
+      "errors": 0,
+      "slow": 0,
+      "cacheHits": 5,
+      "aiCalls": 0
+    },
+    {
+      "name": "API-heavy app",
+      "hostile": false,
+      "about": "A page every 20 to 40 s, each making 10 to 20 API calls",
+      "clients": 6,
+      "clientsDiverted": 6,
+      "requests": 719,
+      "diverted": 277,
+      "errors": 0,
+      "slow": 0,
+      "cacheHits": 254,
+      "aiCalls": 23
+    },
+    {
+      "name": "Shared office IP",
+      "hostile": false,
+      "about": "10 steady visitors behind each IP",
+      "clients": 2,
+      "clientsDiverted": 2,
+      "requests": 1167,
+      "diverted": 163,
+      "errors": 0,
+      "slow": 0,
+      "cacheHits": 133,
+      "aiCalls": 30
+    },
+    {
+      "name": "Fast API scrapers",
+      "hostile": true,
+      "about": "Browser user agent, a new product 60 times a minute",
+      "clients": 5,
+      "clientsDiverted": 5,
+      "requests": 601,
+      "diverted": 526,
+      "errors": 0,
+      "slow": 0,
+      "cacheHits": 0,
+      "aiCalls": 526
+    },
+    {
+      "name": "Slow API scrapers",
+      "hostile": true,
+      "about": "Browser user agent, a new product 10 times a minute, under the limit",
+      "clients": 5,
+      "clientsDiverted": 0,
+      "requests": 103,
+      "diverted": 0,
+      "errors": 0,
+      "slow": 0,
+      "cacheHits": 0,
+      "aiCalls": 0
+    },
+    {
+      "name": "SQLi probes (PayloadsAllTheThings)",
+      "hostile": true,
+      "about": "One payload per IP, so that only the injection rules can catch it",
+      "clients": 921,
+      "clientsDiverted": 867,
+      "requests": 921,
+      "diverted": 867,
+      "errors": 0,
+      "slow": 0,
+      "cacheHits": 854,
+      "aiCalls": 13
+    },
+    {
+      "name": "SQLi probes (sqlmap 1.10.12)",
+      "hostile": true,
+      "about": "One payload per IP, so that only the injection rules can catch it",
+      "clients": 1120,
+      "clientsDiverted": 804,
+      "requests": 1120,
+      "diverted": 804,
+      "errors": 0,
+      "slow": 0,
+      "cacheHits": 792,
+      "aiCalls": 12
+    }
+  ]
+}
