@@ -17,7 +17,8 @@ export interface Settings {
     botScore: number;
     rate: number;
   };
-  rate: { limit: number; windowMs: number; timeoutMs: number };
+  /** assetLimit is for files that a page loads by itself, such as scripts. */
+  rate: { limit: number; assetLimit: number; windowMs: number; timeoutMs: number };
   ai: { timeoutMs: number; failureThreshold: number; openMs: number };
 }
 
@@ -31,7 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mode: 'enforce',
   threshold: 50,
   weights: { canary: 80, userAgent: 50, demo: 50, injection: 90, botScore: 30, rate: 60 },
-  rate: { limit: 15, windowMs: 60_000, timeoutMs: 250 },
+  rate: { limit: 15, assetLimit: 300, windowMs: 60_000, timeoutMs: 250 },
   ai: { timeoutMs: 8_000, failureThreshold: 5, openMs: 30_000 },
 };
 
@@ -50,7 +51,12 @@ const BOUNDS: Bounds<Omit<Settings, 'mode'>> = {
     rate: [0, 1_000],
   },
   // The tracker stores limit + 1 times per IP and rewrites them on every request.
-  rate: { limit: [1, 1_000], windowMs: [1_000, 3_600_000], timeoutMs: [10, 5_000] },
+  rate: {
+    limit: [1, 1_000],
+    assetLimit: [1, 5_000],
+    windowMs: [1_000, 3_600_000],
+    timeoutMs: [10, 5_000],
+  },
   ai: { timeoutMs: [500, 25_000], failureThreshold: [1, 100], openMs: [1_000, 3_600_000] },
 };
 

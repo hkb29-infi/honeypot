@@ -33,21 +33,21 @@ describe('parseSettings', () => {
       parseSettings({
         threshold: value,
         weights: { canary: value, userAgent: value, demo: value, injection: value, botScore: value, rate: value },
-        rate: { limit: value, windowMs: value, timeoutMs: value },
+        rate: { limit: value, assetLimit: value, windowMs: value, timeoutMs: value },
         ai: { timeoutMs: value, failureThreshold: value, openMs: value },
       });
     expect(extreme(-1e9)).toEqual({
       mode: 'enforce',
       threshold: 1,
       weights: { canary: 0, userAgent: 0, demo: 0, injection: 0, botScore: 0, rate: 0 },
-      rate: { limit: 1, windowMs: 1_000, timeoutMs: 10 },
+      rate: { limit: 1, assetLimit: 1, windowMs: 1_000, timeoutMs: 10 },
       ai: { timeoutMs: 500, failureThreshold: 1, openMs: 1_000 },
     });
     expect(extreme(1e9)).toEqual({
       mode: 'enforce',
       threshold: 1_000,
       weights: { canary: 1_000, userAgent: 1_000, demo: 1_000, injection: 1_000, botScore: 1_000, rate: 1_000 },
-      rate: { limit: 1_000, windowMs: 3_600_000, timeoutMs: 5_000 },
+      rate: { limit: 1_000, assetLimit: 5_000, windowMs: 3_600_000, timeoutMs: 5_000 },
       ai: { timeoutMs: 25_000, failureThreshold: 100, openMs: 3_600_000 },
     });
     expect(parseSettings({ threshold: 60.6 }).threshold).toBe(61);
@@ -168,6 +168,14 @@ describe('worker', () => {
     expect(await visit('/x', { headers: { 'User-Agent': 'curl/8' } })).toBe('origin');
     expect(await visit('/x', { headers: { 'User-Agent': 'curl/8' } })).toBe('decoy');
     expect(env.RATE_LIMITER.getByName).toHaveBeenCalledTimes(3);
+  });
+
+  it('applies the asset limit from KV', async () => {
+    const { visit } = setup({ rate: { limit: 1, assetLimit: 2 } });
+    expect(await visit('/app.css')).toBe('origin');
+    expect(await visit('/app.js')).toBe('origin');
+    expect(await visit('/app.png')).toBe('decoy');
+    expect(await visit('/')).toBe('origin');
   });
 
   it('skips the tracker when the rate signal is off', async () => {

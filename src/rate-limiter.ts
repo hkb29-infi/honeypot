@@ -80,6 +80,18 @@ export function clientKey(ip: string): string {
   return `${network.join(':')}::/64`;
 }
 
+const ASSET_PATH =
+  /\.(?:css|m?js|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|webmanifest)$/i;
+
+/**
+ * Whether to count a request as a page asset. Assets are counted apart from
+ * other requests rather than skipped, so adding ".css" to a path buys a higher
+ * limit at most.
+ */
+export function isAssetRequest(method: string, pathname: string): boolean {
+  return (method === 'GET' || method === 'HEAD') && ASSET_PATH.test(pathname);
+}
+
 export type RateVerdict = 'ok' | 'limited' | 'overloaded' | 'unavailable';
 
 const overloadedUntil = new Map<string, number>();

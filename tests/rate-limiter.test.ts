@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assessThreat, type Env } from '../src/index';
-import { checkRate, clientKey, RateLimiter, resetOverloadMemory } from '../src/rate-limiter';
+import { checkRate, clientKey, isAssetRequest, RateLimiter, resetOverloadMemory } from '../src/rate-limiter';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { memoryNamespace } from './support/durable-objects';
 
@@ -94,6 +94,27 @@ describe('sliding rate window', () => {
     ['::1', '0:0:0:0::/64'],
     ['::ffff:192.0.2.1', '::ffff:192.0.2.1'],
   ])('counts %s as %s', (ip, key) => expect(clientKey(ip)).toBe(key));
+
+  it('lets an ordinary page load with 60 assets through', async () => {
+    const limiter = memoryNamespace(RateLimiter);
+    const paths = ['/', ...Array.from({ length: 60 }, (_, i) => `/static/chunk-${i}.js`), '/api/me'];
+    const results = await Promise.all(paths.map((path) => browse(limiter, path)));
+    expect(results.every(({ score }) => score === 0)).toBe(true);
+  });
+
+  it('limits assets too, without counting them as other requests', async () => {
+    const limiter = memoryNamespace(RateLimiter);
+    for (let i = 0; i < 300; i++) expect(await browse(limiter, '/api/users/1.css')).toEqual(CLEAN);
+    expect((await browse(limiter, '/api/users/1.css')).score).toBe(60);
+    expect(await browse(limiter)).toEqual(CLEAN);
+  });
+
+  it.each([
+    ['GET', '/app.css', true], ['HEAD', '/img/A.PNG', true], ['POST', '/app.css', false],
+    ['GET', '/data.json', false], ['GET', '/css', false], ['GET', '/a.css/users', false],
+  ])('%s %s is an asset: %s', (method, path, expected) => {
+    expect(isAssetRequest(method, path)).toBe(expected);
+  });
 
   it('deletes its data once the window is empty', async () => {
     const limiter = memoryNamespace(RateLimiter);
