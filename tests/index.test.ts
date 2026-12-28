@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DECOY_MODEL, normalizeJsonPayload } from '../src/decoy';
-import worker, { assessThreat } from '../src/index';
+import worker, { assessThreat, type Env } from '../src/index';
+import { RateLimiter } from '../src/rate-limiter';
+import { memoryNamespace } from './support/durable-objects';
+
+const createLimiter = () =>
+  memoryNamespace(RateLimiter) as unknown as Env['RATE_LIMITER'];
 
 function createKv(values: Record<string, string> = {}): KVNamespace {
   const store = new Map(Object.entries(values));
@@ -34,8 +39,7 @@ describe('assessThreat', () => {
           'CF-Connecting-IP': '192.0.2.1',
         },
       }),
-      { THREAT_KV: createKv() },
-      createExecutionContext(),
+      { RATE_LIMITER: createLimiter() },
     );
 
     expect(assessment.score).toBe(130);
@@ -69,8 +73,7 @@ describe('assessThreat', () => {
           'CF-Connecting-IP': '192.0.2.3',
         },
       }),
-      { THREAT_KV: createKv() },
-      createExecutionContext(),
+      { RATE_LIMITER: createLimiter() },
     );
 
     expect(assessment.score).toBe(50);
@@ -88,8 +91,7 @@ describe('assessThreat', () => {
           'CF-Connecting-IP': '192.0.2.4',
         },
       }),
-      { THREAT_KV: createKv() },
-      createExecutionContext(),
+      { RATE_LIMITER: createLimiter() },
     );
 
     expect(assessment.score).toBe(50);
@@ -105,6 +107,7 @@ describe('worker routing', () => {
       }),
       {
         THREAT_KV: createKv(),
+        RATE_LIMITER: createLimiter(),
         AI: {} as Ai,
         DB: {} as D1Database,
         ASSETS: {} as Fetcher,

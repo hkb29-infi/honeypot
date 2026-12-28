@@ -2,7 +2,7 @@
 
 Aegis Edge is a three-stage Cloudflare deception pipeline:
 
-1. **Fingerprint and score** requests at the edge using Cloudflare metadata, user-agent signals, canary paths, injection signatures, bot score, and a KV-backed sliding window that flags more than 15 requests in 60 seconds.
+1. **Fingerprint and score** requests at the edge using Cloudflare metadata, user-agent signals, canary paths, injection signatures, bot score, and a sliding window that flags more than 15 requests in 60 seconds.
 2. **Proxy legitimate traffic** to `ORIGIN_URL` while routing suspicious traffic to a stateful AI decoy. When `ORIGIN_URL` is not configured, a small local catalog response is returned for demos.
 3. **Record attacks** in D1 and expose the last 25 events through `/_aegis/stats` for a SOC dashboard.
 
@@ -42,6 +42,15 @@ The default threat threshold is 50 and can be changed with `THREAT_THRESHOLD`. S
 Decoys are written by the Cloudflare Workers AI model `@cf/meta/llama-4-scout-17b-16e-instruct`. The previously used `@cf/meta/llama-3.1-8b-instruct` model was deprecated and causes Workers AI error 5028.
 
 Each decoy is checked against a schema inferred from the path in `src/decoy-schema.ts`. For example, `/api/v1/users` returns a list of users and `/api/v1/orders/42` returns order 42. If the model fails, takes longer than 8 seconds or returns data that doesn't fit, the Worker fills in the same schema itself, so the probe still gets a believable HTTP 200. Decoys are cached for 10 minutes.
+
+### Rate tracking
+
+Each client IP has its own Durable Object (`src/rate-limiter.ts`) that stores the times of its recent requests. The object handles one request at a time, so a concurrent burst is counted exactly. An IPv6 client is counted by its /64 network, because it can usually pick any address in it. An alarm deletes the data once the window is empty.
+
+- Files that a page loads by itself, such as scripts, styles, images and fonts, have their own limit of 300 a minute. They are recognized by extension. Everything else, including API calls that a page makes, shares the limit of 15.
+- A request that other signals already divert skips the tracker, to save Durable Object quota. It isn't counted towards the rate.
+- If the tracker takes longer than 250 ms or fails, the request is scored without the rate signal.
+- If the tracker sheds load, the IP is treated as over the limit, because the object serves only that IP.
 
 ## Demo
 

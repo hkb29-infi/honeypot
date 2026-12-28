@@ -18,6 +18,15 @@ THREAT_THRESHOLD = "50"
 binding = "THREAT_KV"
 id = "114feb16fea4476b86a103d79351a7ef"
 
+# One object per client IP, for atomic rate counts.
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "RateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RateLimiter"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "aegis-telemetry"
