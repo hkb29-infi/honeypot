@@ -1,3 +1,7 @@
+import { getDecoyPayload } from './decoy';
+import { hasInjectionSignature } from './injection';
+import { exceedsRateLimit, RATE_LIMIT } from './rate-window';
+
 export interface Env {
   AI: Ai;
   THREAT_KV: KVNamespace;
@@ -5,6 +9,8 @@ export interface Env {
   ASSETS: Fetcher;
   ORIGIN_URL?: string;
   THREAT_THRESHOLD?: string;
+  /** Set to "true" to label responses with X-Aegis-Action. */
+  EXPOSE_ACTION_HEADER?: string;
 }
 
 interface RequestCf {
@@ -34,11 +40,7 @@ const HONEYPOT_PATHS = [
 ];
 const AUTOMATED_USER_AGENT =
   /aegis-demo|curl|python-requests|scrapy|sqlmap|nikto|httpclient/i;
-const INJECTION_SIGNATURE = /('|--|UNION\s+SELECT|\.\.\/)/i;
 const DEFAULT_THRESHOLD = 50;
-const RATE_LIMIT = 15;
-export const DECOY_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
-const DECOY_CACHE_VERSION = 'v2';
 
 export default {
   async fetch(
@@ -56,7 +58,7 @@ export default {
       return handleStats(request, env);
     }
 
-    const assessment = await assessThreat(request, env);
+    const assessment = await assessThreat(request, env, ctx);
     const threshold = parseThreshold(env.THREAT_THRESHOLD);
 
     if (assessment.score < threshold) {
@@ -83,7 +85,8 @@ export default {
           assessment.score,
           decoyPayload,
         )
-        .run(),
+        .run()
+        .catch((error) => console.error('Could not log attack', error)),
     );
 
     return new Response(decoyPayload, {
@@ -92,7 +95,7 @@ export default {
         'Content-Type': 'application/json',
         'Cache-Control': 'no-store',
         'X-Powered-By': 'Express',
-        'X-Aegis-Action': 'decoy',
+        ...actionHeader(env, 'decoy'),
       },
     });
   },
@@ -101,6 +104,7 @@ export default {
 export async function assessThreat(
   request: Request,
   env: Pick<Env, 'THREAT_KV'>,
+  ctx: Pick<ExecutionContext, 'waitUntil'>,
 ): Promise<ThreatAssessment> {
   const url = new URL(request.url);
   const ua = request.headers.get('User-Agent') ?? '';
@@ -125,7 +129,7 @@ export async function assessThreat(
     reasons.push('Aegis demo signal');
   }
 
-  if (INJECTION_SIGNATURE.test(url.search)) {
+  if (hasInjectionSignature(url.searchParams)) {
     score += 90;
     reasons.push('Injection/Traversal signature in query');
   }
@@ -135,98 +139,20 @@ export async function assessThreat(
     reasons.push(`Cloudflare bot score: ${cf.botManagement.score}`);
   }
 
-  const rateKey = `rate:${ip}`;
-  const currentCount = Number.parseInt((await env.THREAT_KV.get(rateKey)) ?? '0', 10);
-  if (!Number.isFinite(currentCount)) {
-    throw new Error(`Invalid rate counter stored for ${rateKey}`);
-  }
-  await env.THREAT_KV.put(rateKey, String(currentCount + 1), {
-    expirationTtl: 60,
-  });
-
-  if (currentCount >= RATE_LIMIT) {
+  if (await exceedsRateLimit(ip, env.THREAT_KV, ctx)) {
     score += 60;
-    reasons.push(`Rate anomaly (${currentCount + 1} req/min)`);
+    reasons.push(`Rate anomaly (over ${RATE_LIMIT} req/min)`);
   }
 
   return { score, reasons };
 }
 
-async function getDecoyPayload(
-  request: Request,
-  url: URL,
+/** Off by default, because the label tells a client it is being deceived. */
+function actionHeader(
   env: Env,
-  ctx: ExecutionContext,
-): Promise<string> {
-  const cacheKey = `decoy:${DECOY_CACHE_VERSION}:${request.method}:${url.pathname}`;
-  const cached = await env.THREAT_KV.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  const aiResponse = await env.AI.run(DECOY_MODEL, {
-    messages: [
-      {
-        role: 'system',
-        content:
-          'You are a deceptive API honeypot. Generate realistic-looking fake JSON data matching the requested REST endpoint. Output only valid raw JSON with no markdown fences or commentary.',
-      },
-      {
-        role: 'user',
-        content: `Endpoint: ${request.method} ${url.pathname}${url.search}`,
-      },
-    ],
-    max_tokens: 300,
-  });
-
-  let response =
-    'response' in aiResponse && typeof aiResponse.response === 'string'
-      ? normalizeJsonPayload(aiResponse.response)
-      : undefined;
-  if (!response) {
-    console.error('Workers AI returned a non-JSON decoy payload');
-    response = JSON.stringify({
-      status: 'success',
-      records: [],
-      message: 'No records found',
-    });
-  }
-
-  ctx.waitUntil(
-    env.THREAT_KV.put(cacheKey, response, {
-      expirationTtl: 600,
-    }),
-  );
-  return response;
-}
-
-export function normalizeJsonPayload(payload: string): string | undefined {
-  const candidates = [
-    payload,
-    payload.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim(),
-  ];
-
-  const objectStart = payload.indexOf('{');
-  const objectEnd = payload.lastIndexOf('}');
-  if (objectStart >= 0 && objectEnd > objectStart) {
-    candidates.push(payload.slice(objectStart, objectEnd + 1));
-  }
-
-  for (const candidate of candidates) {
-    if (isJsonObject(candidate)) {
-      return candidate;
-    }
-  }
-  return undefined;
-}
-
-function isJsonObject(payload: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(payload);
-    return typeof parsed === 'object' && parsed !== null;
-  } catch {
-    return false;
-  }
+  action: 'decoy' | 'origin',
+): Record<string, string> {
+  return env.EXPOSE_ACTION_HEADER === 'true' ? { 'X-Aegis-Action': action } : {};
 }
 
 async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
@@ -241,7 +167,7 @@ async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
           items: ['Public Catalog Item A', 'Public Catalog Item B'],
         },
       },
-      { headers: { 'X-Aegis-Action': 'origin' } },
+      { headers: actionHeader(env, 'origin') },
     );
   }
 
@@ -253,7 +179,9 @@ async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
   originUrl.password = configuredOrigin.password;
   const originResponse = await fetch(new Request(originUrl, request));
   const response = new Response(originResponse.body, originResponse);
-  response.headers.set('X-Aegis-Action', 'origin');
+  for (const [name, value] of Object.entries(actionHeader(env, 'origin'))) {
+    response.headers.set(name, value);
+  }
   return response;
 }
 
