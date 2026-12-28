@@ -67,6 +67,22 @@ export class RateLimiter extends DurableObject {
   }
 }
 
+/**
+ * Names the client to count: an IPv4 address, or the /64 network of an IPv6
+ * address. One IPv6 customer usually has a whole /64 to pick addresses from.
+ */
+export function clientKey(ip: string): string {
+  if (!ip.includes(':') || ip.includes('.')) {
+    return ip;
+  }
+  const [head, tail] = ip.split('::').map((part) => (part ? part.split(':') : []));
+  const groups = tail
+    ? [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail]
+    : head;
+  const network = groups.slice(0, 4).map((group) => Number.parseInt(group, 16).toString(16));
+  return `${network.join(':')}::/64`;
+}
+
 export type RateVerdict = 'ok' | 'limited' | 'overloaded' | 'unavailable';
 
 const overloadedUntil = new Map<string, number>();

@@ -47,7 +47,7 @@ A circuit breaker (`src/circuit-breaker.ts`) stops calling a failing model. Afte
 
 ### Rate tracking
 
-Each client IP has its own Durable Object (`src/rate-limiter.ts`) that stores the times of its recent requests. The object handles one request at a time, so a concurrent burst is counted exactly. An alarm deletes the data once the window is empty.
+Each client IP has its own Durable Object (`src/rate-limiter.ts`) that stores the times of its recent requests. The object handles one request at a time, so a concurrent burst is counted exactly. An IPv6 client is counted by its /64 network, because it can usually pick any address in it. An alarm deletes the data once the window is empty.
 
 - A request that other signals already divert skips the tracker, to save Durable Object quota. It isn't counted towards the rate.
 - If the tracker takes longer than 250 ms or fails, the request is scored without the rate signal.
