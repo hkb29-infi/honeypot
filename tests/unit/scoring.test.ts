@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AiCircuitBreaker } from '../src/circuit-breaker';
-import worker, { type Env } from '../src/index';
-import { RateLimiter } from '../src/rate-limiter';
+import { AiCircuitBreaker } from '../../src/circuit-breaker';
+import worker, { type Env } from '../../src/index';
+import { RateLimiter } from '../../src/rate-limiter';
 import { memoryNamespace } from './support/durable-objects';
 
 function memoryKv() {

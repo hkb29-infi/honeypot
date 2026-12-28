@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isCanaryPath } from '../src/canary';
-import { hasInjectionInBody, hasInjectionInUrl } from '../src/injection';
-import { MAX_BODY_BYTES, readBodyPrefix } from '../src/request-text';
+import { isCanaryPath } from '../../src/canary';
+import { hasInjectionInBody, hasInjectionInUrl } from '../../src/injection';
+import { MAX_BODY_BYTES, readBodyPrefix } from '../../src/request-text';
 
 const inQuery = (value: string) => {
   const url = new URL('https://example.test/items');

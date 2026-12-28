@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DECOY_MODEL, normalizeJsonPayload } from '../src/decoy';
-import worker, { assessThreat, type Env } from '../src/index';
-import { RateLimiter } from '../src/rate-limiter';
-import { DEFAULT_SETTINGS } from '../src/settings';
+import { DECOY_MODEL, normalizeJsonPayload } from '../../src/decoy';
+import worker, { assessThreat, type Env } from '../../src/index';
+import { RateLimiter } from '../../src/rate-limiter';
+import { DEFAULT_SETTINGS } from '../../src/settings';
 import { memoryNamespace } from './support/durable-objects';
 
 const createLimiter = () =>

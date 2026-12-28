@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import worker, { type Env } from '../src/index';
-import { RateLimiter, resetOverloadMemory } from '../src/rate-limiter';
+import worker, { type Env } from '../../src/index';
+import { RateLimiter, resetOverloadMemory } from '../../src/rate-limiter';
 import { memoryNamespace } from './support/durable-objects';
 
 const PASSWORD = 'pässword:with-colon&=';

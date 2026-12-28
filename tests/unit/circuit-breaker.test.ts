@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AiCircuitBreaker, type Permit } from '../src/circuit-breaker';
+import { AiCircuitBreaker, type Permit } from '../../src/circuit-breaker';
 import { memoryNamespace } from './support/durable-objects';
 
 const SETTINGS = { failureThreshold: 3, openMs: 30_000, leaseMs: 10_000 };
