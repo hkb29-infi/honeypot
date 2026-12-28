@@ -135,6 +135,14 @@ describe('login rate limit', () => {
     expect((await login(PASSWORD)).status).toBe(303);
   });
 
+  it('counts attempts from one IPv6 /64 network together', async () => {
+    const { login } = setup();
+    const from = (ip: string) => login('nope', { 'CF-Connecting-IP': ip });
+    for (let i = 1; i <= 5; i++) expect((await from(`2001:db8:0:7::${i}`)).status).toBe(401);
+    expect((await from('2001:db8:0:7:a:b:c:d')).status).toBe(429);
+    expect((await from('2001:db8:0:8::1')).status).toBe(401);
+  });
+
   it('refuses everyone while attempts cannot be counted', async () => {
     const { login } = setup({ RATE_LIMITER: { getByName() { throw new Error('down'); } } });
     expect((await login(PASSWORD)).status).toBe(503);

@@ -3,7 +3,7 @@ import { isCanaryPath } from './canary';
 import type { AiCircuitBreaker } from './circuit-breaker';
 import { getDecoyPayload } from './decoy';
 import { hasInjectionInBody, hasInjectionInUrl } from './injection';
-import { checkRate, type RateLimiter } from './rate-limiter';
+import { checkRate, clientKey, type RateLimiter } from './rate-limiter';
 import { loadSettings, type Mode, type Settings } from './settings';
 
 export { AiCircuitBreaker } from './circuit-breaker';
@@ -155,7 +155,7 @@ export async function assessThreat(
   }
   if (score < threshold && weights.rate > 0) {
     const ip = request.headers.get('CF-Connecting-IP') ?? '127.0.0.1';
-    const verdict = await checkRate(env.RATE_LIMITER, ip, rate);
+    const verdict = await checkRate(env.RATE_LIMITER, clientKey(ip), rate);
     if (verdict === 'limited') {
       add(weights.rate, `Rate anomaly (over ${rate.limit} req in ${rate.windowMs / 1_000}s)`);
     } else if (verdict === 'overloaded') {

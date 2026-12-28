@@ -104,6 +104,15 @@ describe('loadSettings', () => {
     expect(await setup('{').load()).toEqual(DEFAULT_SETTINGS);
   });
 
+  it('does not wait for a KV read that hangs', async () => {
+    vi.useFakeTimers();
+    const { get, load } = setup();
+    get.mockReturnValue(new Promise(() => {}));
+    const pending = load();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await pending).toEqual(DEFAULT_SETTINGS);
+  });
+
   it.each([['70', 70], ['0', 1], ['abc', 50], [undefined, 50]])(
     'uses THREAT_THRESHOLD=%s as the default', async (value, expected) => {
       expect((await setup().load({ THREAT_THRESHOLD: value })).threshold).toBe(expected);

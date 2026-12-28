@@ -25,13 +25,13 @@ npx wrangler d1 migrations apply aegis-telemetry --remote
 
 Apply new migrations before deploying a new version of the Worker, because it writes to the new columns.
 
-Choose the dashboard password. Until it is set, nobody can sign in:
+Choose a long, random dashboard password. Until it is set, nobody can sign in:
 
 ```powershell
 npx wrangler secret put DASHBOARD_PASSWORD
 ```
 
-Signing in at `/_aegis/` sets a signed cookie that lasts 8 hours. Changing the password ends every session. After 5 attempts in 5 minutes, an IP has to wait; correct passwords count as attempts too. Scripts ask for a token instead, and get `401` from `/_aegis/stats` without one:
+Signing in at `/_aegis/` sets a signed cookie that lasts 8 hours. Changing the password ends every session. After 5 attempts in 5 minutes, an IP (or IPv6 /64 network) has to wait; correct passwords count as attempts too. Scripts ask for a token instead, and get `401` from `/_aegis/stats` without one:
 
 ```sh
 TOKEN=$(curl -s -H 'Accept: application/json' --data-urlencode "password=$DASHBOARD_PASSWORD" https://aegis-edge.example.workers.dev/_aegis/login | jq -r .token)
@@ -50,7 +50,7 @@ Decoys are written by the Cloudflare Workers AI model `@cf/meta/llama-4-scout-17
 
 Each decoy is checked against a schema inferred from the path in `src/decoy-schema.ts`. For example, `/api/v1/users` returns a list of users and `/api/v1/orders/42` returns order 42. If the model fails, takes longer than 8 seconds or returns data that doesn't fit, the Worker fills in the same schema itself, so the probe still gets a believable HTTP 200. Decoys are cached for 10 minutes, and checked against the schema again when they are read back.
 
-A circuit breaker (`src/circuit-breaker.ts`) stops calling a failing model. After 5 failures in a row, every decoy comes from the fallback for 30 seconds. Then one trial call decides whether to resume. A trial that doesn't report back within 13 seconds gives up its place to the next caller. The breaker is a single Durable Object, so all locations share it, but a decoy that isn't cached may wait for a call to another region. If the breaker can't be reached within a second, the fallback is used.
+A circuit breaker (`src/circuit-breaker.ts`) stops calling a failing model. After 5 errors or timeouts in a row, every decoy comes from the fallback for 30 seconds. Then one trial call decides whether to resume. A reply that doesn't fit the schema isn't counted, because a visitor's path could provoke one. A trial that doesn't report back within 13 seconds gives up its place to the next caller. The breaker is a single Durable Object, so all locations share it, but a decoy that isn't cached may wait for a call to another region. If the breaker can't be reached within a second, the fallback is used.
 
 ### Shadow mode and live settings
 
@@ -66,14 +66,16 @@ Scoring can be tuned without a deploy, through one JSON entry in KV. Changes sho
 }
 ```
 
+Put the fields you want to change in a file, such as `settings.json` with `{ "mode": "shadow" }`. Passing the JSON on the command line isn't safe, because Windows PowerShell 5.1 strips its quotes.
+
 ```sh
-npx wrangler kv key put --remote --binding THREAT_KV config:settings '{"mode":"shadow"}'
+npx wrangler kv key put --remote --binding THREAT_KV config:settings --path settings.json
 npx wrangler kv key delete --remote --binding THREAT_KV config:settings   # back to the defaults
 ```
 
 - **Shadow mode** scores and logs suspicious requests, but sends them to the origin. It makes no AI calls and creates no decoys. Attacks do reach the origin, so use it to check for false alarms, not for protection.
 - Numbers outside the bounds in `src/settings.ts` are moved to the nearest bound. A weight of 0 turns a signal off.
-- An entry with an unknown name, mode or type is rejected as a whole, and the last good settings stay in use. A Worker instance that has just started has none, so it uses the defaults, which means enforce mode. The same happens if KV can't be read.
+- An entry with an unknown name, mode or type is rejected as a whole, and the last good settings stay in use. A Worker instance that has just started has none, so it uses the defaults, which means enforce mode. The same happens if KV can't be read within a second. After switching to shadow mode, check that the dashboard shows it.
 - `THREAT_THRESHOLD` in `wrangler.toml` sets the threshold for when KV doesn't.
 
 ### Injection and traversal checks
@@ -84,7 +86,7 @@ Request headers, other body types, compressed bodies and anything past the first
 
 ### Rate tracking
 
-Each client IP has its own Durable Object (`src/rate-limiter.ts`) that stores the times of its recent requests. The object handles one request at a time, so a concurrent burst is counted exactly. An alarm deletes the data once the window is empty.
+Each client IP has its own Durable Object (`src/rate-limiter.ts`) that stores the times of its recent requests. The object handles one request at a time, so a concurrent burst is counted exactly. An IPv6 client is counted by its /64 network, because it can usually pick any address in it. An alarm deletes the data once the window is empty.
 
 - A request that other signals already divert skips the tracker, to save Durable Object quota. It isn't counted towards the rate.
 - If the tracker takes longer than its timeout (250 ms) or fails, the request is scored without the rate signal.

@@ -96,26 +96,31 @@ async function tryGenerateDecoy(
     return undefined;
   }
   let decoy: Record<string, unknown> | undefined;
+  // Only errors and timeouts count against the AI. The visitor's path is in the
+  // prompt, so counting bad replies would let a visitor open the breaker.
+  let answered = false;
   try {
-    decoy = await generateDecoy(request, url, env, schema, ai.timeoutMs);
+    const reply = await askForDecoy(request, url, env, schema, ai.timeoutMs);
+    answered = true;
+    decoy = parseReply(reply, schema);
     if (!decoy) {
       console.error('Workers AI returned a decoy that does not match the schema');
     }
   } catch (error) {
     console.error('Workers AI could not generate a decoy', error);
   }
-  ctx.waitUntil(reportResult(env.AI_BREAKER, decoy !== undefined, permit, breaker));
+  ctx.waitUntil(reportResult(env.AI_BREAKER, answered, permit, breaker));
   return decoy;
 }
 
-async function generateDecoy(
+async function askForDecoy(
   request: Request,
   url: URL,
   env: DecoyEnv,
   schema: DecoySchema,
   timeoutMs: number,
-): Promise<Record<string, unknown> | undefined> {
-  const aiResponse = await withTimeout(
+): Promise<unknown> {
+  return withTimeout(
     env.AI.run(DECOY_MODEL, {
       messages: [
         {
@@ -125,21 +130,24 @@ async function generateDecoy(
         },
         {
           role: 'user',
-          content: `Endpoint: ${request.method} ${url.pathname}${url.search}\nResponse shape: ${describeSchema(schema)}`,
+          content: `Endpoint: ${request.method} ${url.pathname}\nResponse shape: ${describeSchema(schema)}`,
         },
       ],
       max_tokens: 900,
     }, { signal: AbortSignal.timeout(timeoutMs) }),
     timeoutMs,
   );
+}
 
+/** Returns undefined unless the reply is JSON that matches the schema. */
+function parseReply(
+  reply: unknown,
+  schema: DecoySchema,
+): Record<string, unknown> | undefined {
   // Some models return JSON already parsed.
-  const response: unknown =
-    'response' in aiResponse ? aiResponse.response : undefined;
+  const response = (reply as { response?: unknown } | null | undefined)?.response;
   const json =
-    typeof response === 'string'
-      ? normalizeJsonPayload(response)
-      : JSON.stringify(response);
+    typeof response === 'string' ? normalizeJsonPayload(response) : JSON.stringify(response);
   return json ? matchSchema(JSON.parse(json), schema) : undefined;
 }
 

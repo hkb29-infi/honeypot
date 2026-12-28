@@ -1,3 +1,5 @@
+import { withTimeout } from './timeout';
+
 export type Mode = 'enforce' | 'shadow';
 
 /** Everything that can be tuned without a deploy. Times are in milliseconds. */
@@ -22,6 +24,8 @@ export interface Settings {
 export const SETTINGS_KEY = 'config:settings';
 /** The shortest that KV caches for. A change can take about a minute to show everywhere. */
 const REFRESH_SECONDS = 30;
+/** The first request in a new Worker instance waits for this read. */
+const KV_TIMEOUT_MS = 1_000;
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'enforce',
@@ -83,7 +87,10 @@ async function refresh(env: SettingsEnv): Promise<Settings> {
   const defaults = defaultSettings(env);
   let settings = current?.settings ?? defaults;
   try {
-    const stored = await env.THREAT_KV.get(SETTINGS_KEY, { cacheTtl: REFRESH_SECONDS });
+    const stored = await withTimeout(
+      env.THREAT_KV.get(SETTINGS_KEY, { cacheTtl: REFRESH_SECONDS }),
+      KV_TIMEOUT_MS,
+    );
     settings = stored === null ? defaults : parseSettings(JSON.parse(stored), defaults);
   } catch (error) {
     console.error('Could not use the settings in KV, keeping the previous ones', error);
