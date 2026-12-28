@@ -2,6 +2,8 @@ import { DurableObject } from 'cloudflare:workers';
 import { withTimeout } from './timeout';
 
 export const RATE_LIMIT = 15;
+/** For files that a page loads by itself. One page can need dozens. */
+export const ASSET_RATE_LIMIT = 300;
 export const RATE_WINDOW_MS = 60_000;
 export const RATE_TIMEOUT_MS = 250;
 
@@ -81,6 +83,18 @@ export function clientKey(ip: string): string {
     : head;
   const network = groups.slice(0, 4).map((group) => Number.parseInt(group, 16).toString(16));
   return `${network.join(':')}::/64`;
+}
+
+const ASSET_PATH =
+  /\.(?:css|m?js|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|webmanifest)$/i;
+
+/**
+ * Whether to count a request as a page asset. Assets are counted apart from
+ * other requests rather than skipped, so adding ".css" to a path buys a higher
+ * limit at most.
+ */
+export function isAssetRequest(method: string, pathname: string): boolean {
+  return (method === 'GET' || method === 'HEAD') && ASSET_PATH.test(pathname);
 }
 
 export type RateVerdict = 'ok' | 'limited' | 'overloaded' | 'unavailable';
