@@ -25,13 +25,13 @@ npx wrangler d1 migrations apply aegis-telemetry --remote
 
 Apply new migrations before deploying a new version of the Worker, because it writes to the new columns.
 
-Choose the dashboard password. Until it is set, nobody can sign in:
+Choose a long, random dashboard password. Until it is set, nobody can sign in:
 
 ```powershell
 npx wrangler secret put DASHBOARD_PASSWORD
 ```
 
-Signing in at `/_aegis/` sets a signed cookie that lasts 8 hours. Changing the password ends every session. After 5 attempts in 5 minutes, an IP has to wait; correct passwords count as attempts too. Scripts ask for a token instead, and get `401` from `/_aegis/stats` without one:
+Signing in at `/_aegis/` sets a signed cookie that lasts 8 hours. Changing the password ends every session. After 5 attempts in 5 minutes, an IP (or IPv6 /64 network) has to wait; correct passwords count as attempts too. Scripts ask for a token instead, and get `401` from `/_aegis/stats` without one:
 
 ```sh
 TOKEN=$(curl -s -H 'Accept: application/json' --data-urlencode "password=$DASHBOARD_PASSWORD" https://aegis-edge.example.workers.dev/_aegis/login | jq -r .token)

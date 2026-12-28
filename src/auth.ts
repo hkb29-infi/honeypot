@@ -1,4 +1,4 @@
-import { checkRate, type RateLimiter } from './rate-limiter';
+import { checkRate, clientKey, type RateLimiter } from './rate-limiter';
 import { readBodyPrefix } from './request-text';
 
 interface AuthEnv {
@@ -49,7 +49,7 @@ export async function handleLogin(request: Request, env: AuthEnv): Promise<Respo
     return refuse(401, 'Sign-in is unavailable');
   }
   const ip = request.headers.get('CF-Connecting-IP') ?? '127.0.0.1';
-  const verdict = await checkRate(env.RATE_LIMITER, `login:${ip}`, LOGIN_RATE);
+  const verdict = await checkRate(env.RATE_LIMITER, `login:${clientKey(ip)}`, LOGIN_RATE);
   if (verdict === 'unavailable') {
     return refuse(503, 'Try again in a moment');
   }
