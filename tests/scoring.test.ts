@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { AiCircuitBreaker } from '../src/circuit-breaker';
 import worker, { type Env } from '../src/index';
 import { hasInjectionSignature } from '../src/injection';
 import { RateLimiter } from '../src/rate-limiter';
@@ -48,6 +49,7 @@ describe('injection signatures', () => {
 describe('X-Aegis-Action header', () => {
   const env = {
     THREAT_KV: memoryKv(),
+    AI_BREAKER: memoryNamespace(AiCircuitBreaker),
     RATE_LIMITER: memoryNamespace(RateLimiter),
     AI: { run: async () => ({ response: '{"ok":true}' }) },
     DB: { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) },

@@ -23,9 +23,18 @@ id = "114feb16fea4476b86a103d79351a7ef"
 name = "RATE_LIMITER"
 class_name = "RateLimiter"
 
+# One object in total, so every location sees the same AI circuit breaker.
+[[durable_objects.bindings]]
+name = "AI_BREAKER"
+class_name = "AiCircuitBreaker"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RateLimiter"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["AiCircuitBreaker"]
 
 [[d1_databases]]
 binding = "DB"

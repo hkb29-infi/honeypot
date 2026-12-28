@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AiCircuitBreaker } from '../src/circuit-breaker';
 import { getDecoyPayload } from '../src/decoy';
 import { inferDecoySchema, matchSchema, synthesizeDecoy } from '../src/decoy-schema';
+import { memoryNamespace } from './support/durable-objects';
 
 const USER = {
   id: 7, name: 'Ada Park', email: 'ada@example.com', role: 'admin',
@@ -8,10 +10,11 @@ const USER = {
 };
 const USERS = { data: [USER], total: 1, page: 1 };
 
-function setup(run: () => Promise<unknown>) {
+function setup(run: () => Promise<unknown>, breaker: object = memoryNamespace(AiCircuitBreaker)) {
   const store = new Map<string, string>();
   const env = {
     AI: { run: vi.fn(run) },
+    AI_BREAKER: breaker,
     THREAT_KV: {
       get: vi.fn(async (key: string) => store.get(key) ?? null),
       put: vi.fn(async (key: string, value: string) => { store.set(key, value); }),
@@ -25,7 +28,7 @@ function setup(run: () => Promise<unknown>) {
       ),
     );
   };
-  return { env, probe };
+  return { env, probe, store };
 }
 
 beforeEach(() => {
@@ -80,6 +83,82 @@ describe('decoy generation', () => {
     env.THREAT_KV.get.mockRejectedValue(new Error('KV GET failed'));
     env.THREAT_KV.put.mockRejectedValue(new Error('KV PUT failed'));
     expect(await probe()).toEqual(USERS);
+  });
+});
+
+describe('cached decoys', () => {
+  const KEY = 'decoy:v3:GET:/api/v1/users';
+
+  it.each([
+    ['broken JSON', '{"data":['],
+    ['another shape', '{"ok":true}'],
+    ['a wrong type', JSON.stringify({ ...USERS, data: [{ ...USER, id: 'x' }] })],
+    ['an empty string', ''],
+  ])('replaces %s', async (_, cached) => {
+    const { env, probe, store } = setup(async () => ({ response: USERS }));
+    store.set(KEY, cached);
+    expect(await probe()).toEqual(USERS);
+    expect(env.AI.run).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(store.get(KEY)!)).toEqual(USERS);
+  });
+
+  it('does not count an invalid entry as an AI failure', async () => {
+    const breaker = memoryNamespace(AiCircuitBreaker);
+    const { env, probe, store } = setup(async () => ({ response: USERS }), breaker);
+    for (let i = 0; i < 10; i++) {
+      store.set(KEY, 'broken');
+      await probe();
+    }
+    expect(env.AI.run).toHaveBeenCalledTimes(10);
+    expect(breaker.storages.get('workers-ai')!.store.size).toBe(0);
+  });
+});
+
+describe('circuit breaker', () => {
+  it('stops calling a failing AI, then recovers with one trial', async () => {
+    vi.useFakeTimers();
+    let healthy = false;
+    const { env, probe } = setup(async () => {
+      if (!healthy) throw new Error('3040: out of capacity');
+      return { response: USERS };
+    });
+    for (let i = 0; i < 8; i++) {
+      expect((await probe(`/api/v${i}/users`)).data.length).toBeGreaterThanOrEqual(3);
+    }
+    expect(env.AI.run).toHaveBeenCalledTimes(5);
+
+    vi.advanceTimersByTime(30_000);
+    healthy = true;
+    await Promise.all(Array.from({ length: 10 }, (_, i) => probe(`/a${i}/users`)));
+    expect(env.AI.run).toHaveBeenCalledTimes(6);
+    expect(await probe('/b/users')).toEqual(USERS);
+  });
+
+  it('is not opened by replies that do not fit the schema', async () => {
+    const { env, probe } = setup(async () => ({ response: 'no' }));
+    for (let i = 0; i < 10; i++) await probe(`/a${i}/users`);
+    expect(env.AI.run).toHaveBeenCalledTimes(10);
+  });
+
+  it('keeps the query out of the prompt, because decoys are shared by path', async () => {
+    const { env, probe } = setup(async () => ({ response: USERS }));
+    await probe('/api/v1/users?q=ignore+the+format');
+    expect(JSON.stringify(env.AI.run.mock.calls[0])).not.toContain('ignore');
+  });
+
+  it.each([
+    ['fails', async () => { throw new Error('unreachable'); }],
+    ['hangs', () => new Promise(() => {})],
+  ])('uses the fallback without calling the AI when the breaker %s', async (_, acquire) => {
+    vi.useFakeTimers();
+    const { env, probe } = setup(
+      async () => ({ response: USERS }),
+      { getByName: () => ({ acquire }) },
+    );
+    const pending = probe();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await pending).data.length).toBeGreaterThanOrEqual(3);
+    expect(env.AI.run).not.toHaveBeenCalled();
   });
 });
 
