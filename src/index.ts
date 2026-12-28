@@ -1,6 +1,6 @@
 import { getDecoyPayload } from './decoy';
 import { hasInjectionSignature } from './injection';
-import { checkRate, RATE_LIMIT, type RateLimiter } from './rate-limiter';
+import { checkRate, clientKey, RATE_LIMIT, type RateLimiter } from './rate-limiter';
 
 export { RateLimiter } from './rate-limiter';
 
@@ -152,7 +152,7 @@ export async function assessThreat(
   }
 
   if (score < threshold) {
-    const verdict = await checkRate(env.RATE_LIMITER, ip);
+    const verdict = await checkRate(env.RATE_LIMITER, clientKey(ip));
     if (verdict === 'limited' || verdict === 'overloaded') {
       score += 60;
       reasons.push(
