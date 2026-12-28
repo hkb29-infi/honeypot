@@ -10,6 +10,7 @@ function setup(overrides: object = {}) {
   const env = {
     DASHBOARD_PASSWORD: PASSWORD,
     RATE_LIMITER: memoryNamespace(RateLimiter),
+    THREAT_KV: { get: async () => null, put: async () => {} },
     ASSETS: { fetch: async () => new Response('dashboard') },
     DB: { prepare: () => ({ all: async () => ({ results: rows }) }) },
     ...overrides,
@@ -152,7 +153,7 @@ describe('stats', () => {
   it('reports the all-time total, not the number of rows sent', async () => {
     const { getToken, withToken } = setup();
     const response = await withToken(await getToken());
-    expect(await response.json()).toEqual({ status: 'active', total: 137, intercepted: rows });
+    expect(await response.json()).toEqual({ status: 'active', mode: 'enforce', total: 137, intercepted: rows });
     expect(response.headers.has('Access-Control-Allow-Origin')).toBe(false);
   });
 
@@ -180,7 +181,6 @@ it('logs the edge location and the request ID', async () => {
   const prepare = vi.fn((_sql: string) => ({ bind }));
   const { open } = setup({
     DB: { prepare },
-    THREAT_KV: { get: async () => null, put: async () => {} },
     AI_BREAKER: { getByName: () => ({ acquire: async () => null }) },
   });
   await open('/admin', { cf: { colo: 'EWR', asn: 64500 }, headers: { 'CF-Ray': 'abc-EWR' } } as RequestInit);

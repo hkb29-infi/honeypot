@@ -3,14 +3,8 @@ import { isCanaryPath } from './canary';
 import type { AiCircuitBreaker } from './circuit-breaker';
 import { getDecoyPayload } from './decoy';
 import { hasInjectionInBody, hasInjectionInUrl } from './injection';
-import {
-  ASSET_RATE_LIMIT,
-  checkRate,
-  clientKey,
-  isAssetRequest,
-  RATE_LIMIT,
-  type RateLimiter,
-} from './rate-limiter';
+import { checkRate, clientKey, isAssetRequest, type RateLimiter } from './rate-limiter';
+import { loadSettings, type Mode, type Settings } from './settings';
 
 export { AiCircuitBreaker } from './circuit-breaker';
 export { RateLimiter } from './rate-limiter';
@@ -48,7 +42,6 @@ type CloudflareRequest = Request & {
 
 const AUTOMATED_USER_AGENT =
   /aegis-demo|curl|python-requests|scrapy|sqlmap|nikto|httpclient/i;
-const DEFAULT_THRESHOLD = 50;
 
 export default {
   async fetch(
@@ -59,18 +52,21 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/_aegis' || url.pathname.startsWith('/_aegis/')) {
-      return handleDashboard(request, url, env);
+      return handleDashboard(request, url, env, ctx);
     }
 
-    const threshold = parseThreshold(env.THREAT_THRESHOLD);
-    const assessment = await assessThreat(request, env, threshold);
-
-    if (assessment.score < threshold) {
+    const settings = await loadSettings(env, ctx);
+    const assessment = await assessThreat(request, env, settings);
+    if (assessment.score < settings.threshold) {
+      return proxyToOrigin(request, env);
+    }
+    if (settings.mode === 'shadow') {
+      ctx.waitUntil(logAttack(request, url, env, assessment, 'shadow'));
       return proxyToOrigin(request, env);
     }
 
-    const decoyPayload = await getDecoyPayload(request, url, env, ctx);
-    ctx.waitUntil(logAttack(request, url, env, assessment, decoyPayload));
+    const decoyPayload = await getDecoyPayload(request, url, env, ctx, settings.ai);
+    ctx.waitUntil(logAttack(request, url, env, assessment, 'enforce', decoyPayload));
 
     return new Response(decoyPayload, {
       status: 200,
@@ -87,15 +83,16 @@ async function logAttack(
   url: URL,
   env: Env,
   assessment: ThreatAssessment,
-  decoyServed: string,
+  mode: Mode,
+  decoyServed = '',
 ): Promise<void> {
   const cf = (request as CloudflareRequest).cf ?? {};
   try {
     await env.DB.prepare(
       `INSERT INTO attack_logs
         (ip, country, asn, colo, request_id, method, path, reason, threat_score,
-         decoy_served)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         mode, decoy_served)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         request.headers.get('CF-Connecting-IP') ?? '127.0.0.1',
@@ -107,6 +104,7 @@ async function logAttack(
         url.pathname,
         assessment.reasons.join('; '),
         assessment.score,
+        mode,
         decoyServed,
       )
       .run();
@@ -118,63 +116,53 @@ async function logAttack(
 /**
  * Adds up the signals, cheapest first. Reading the body and calling the rate
  * tracker's Durable Object are skipped once the score reaches the threshold.
- * Those requests are diverted either way, and aren't counted towards the rate.
+ * The outcome is settled by then. Those requests aren't counted towards the rate.
  */
 export async function assessThreat(
   request: Request,
   env: Pick<Env, 'RATE_LIMITER'>,
-  threshold = DEFAULT_THRESHOLD,
+  { threshold, weights, rate }: Settings,
 ): Promise<ThreatAssessment> {
   const url = new URL(request.url);
   const ua = request.headers.get('User-Agent') ?? '';
-  const demoSignal = request.headers.get('X-Aegis-Demo') === '1';
-  const cf = (request as CloudflareRequest).cf ?? {};
-  const ip = request.headers.get('CF-Connecting-IP') ?? '127.0.0.1';
+  const botScore = (request as CloudflareRequest).cf?.botManagement?.score;
   let score = 0;
   const reasons: string[] = [];
+  const add = (points: number, reason: string) => {
+    if (points > 0) {
+      score += points;
+      reasons.push(reason);
+    }
+  };
 
   if (isCanaryPath(url.pathname)) {
-    score += 80;
-    reasons.push('Probed canary/restricted path');
+    add(weights.canary, 'Probed canary/restricted path');
   }
-
   if (!ua || AUTOMATED_USER_AGENT.test(ua)) {
-    score += 50;
-    reasons.push(`Automated User-Agent: ${ua || 'empty'}`);
+    add(weights.userAgent, `Automated User-Agent: ${ua || 'empty'}`);
   }
-
-  if (demoSignal) {
-    score += 50;
-    reasons.push('Aegis demo signal');
+  if (request.headers.get('X-Aegis-Demo') === '1') {
+    add(weights.demo, 'Aegis demo signal');
   }
-
   if (hasInjectionInUrl(url)) {
-    score += 90;
-    reasons.push('Injection/Traversal signature in URL');
+    add(weights.injection, 'Injection/Traversal signature in URL');
   }
-
-  if (cf.botManagement?.score !== undefined && cf.botManagement.score < 30) {
-    score += 30;
-    reasons.push(`Cloudflare bot score: ${cf.botManagement.score}`);
+  if (botScore !== undefined && botScore < 30) {
+    add(weights.botScore, `Cloudflare bot score: ${botScore}`);
   }
-
-  if (score < threshold && (await hasInjectionInBody(request))) {
-    score += 90;
-    reasons.push('Injection/Traversal signature in body');
+  if (score < threshold && weights.injection > 0 && (await hasInjectionInBody(request))) {
+    add(weights.injection, 'Injection/Traversal signature in body');
   }
-
-  if (score < threshold) {
+  if (score < threshold && weights.rate > 0) {
+    const ip = request.headers.get('CF-Connecting-IP') ?? '127.0.0.1';
     const isAsset = isAssetRequest(request.method, url.pathname);
-    const limit = isAsset ? ASSET_RATE_LIMIT : RATE_LIMIT;
+    const limit = isAsset ? rate.assetLimit : rate.limit;
     const key = isAsset ? `assets:${clientKey(ip)}` : clientKey(ip);
-    const verdict = await checkRate(env.RATE_LIMITER, key, { limit });
-    if (verdict === 'limited' || verdict === 'overloaded') {
-      score += 60;
-      reasons.push(
-        verdict === 'limited'
-          ? `Rate anomaly (over ${limit} req/min)`
-          : 'Rate anomaly (tracker overloaded by this IP)',
-      );
+    const verdict = await checkRate(env.RATE_LIMITER, key, { ...rate, limit });
+    if (verdict === 'limited') {
+      add(weights.rate, `Rate anomaly (over ${limit} req in ${rate.windowMs / 1_000}s)`);
+    } else if (verdict === 'overloaded') {
+      add(weights.rate, 'Rate anomaly (tracker overloaded by this IP)');
     }
   }
 
@@ -204,7 +192,12 @@ async function proxyToOrigin(request: Request, env: Env): Promise<Response> {
 }
 
 /** Serves the dashboard. Nothing under /_aegis/ is scored or sent to the origin. */
-async function handleDashboard(request: Request, url: URL, env: Env): Promise<Response> {
+async function handleDashboard(
+  request: Request,
+  url: URL,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
   switch (url.pathname) {
     case '/_aegis':
       return Response.redirect(new URL('/_aegis/', url).toString(), 308);
@@ -217,7 +210,7 @@ async function handleDashboard(request: Request, url: URL, env: Env): Promise<Re
   const signedIn = await isSignedIn(request, env);
   if (url.pathname === '/_aegis/stats') {
     return signedIn
-      ? handleStats(request, env)
+      ? handleStats(request, env, ctx)
       : Response.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
   }
   if (!signedIn) {
@@ -233,7 +226,11 @@ async function handleDashboard(request: Request, url: URL, env: Env): Promise<Re
   return response;
 }
 
-async function handleStats(request: Request, env: Env): Promise<Response> {
+async function handleStats(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
   if (request.method !== 'GET') {
     return Response.json(
       { error: 'Method not allowed' },
@@ -241,6 +238,7 @@ async function handleStats(request: Request, env: Env): Promise<Response> {
     );
   }
 
+  const { mode } = await loadSettings(env, ctx);
   const { results } = await env.DB.prepare(
     `SELECT id, timestamp, ip, country, asn, colo, request_id, method, path,
             reason, threat_score, mode, decoy_served
@@ -251,18 +249,7 @@ async function handleStats(request: Request, env: Env): Promise<Response> {
   // Ids count up from 1 and rows are never deleted, so the newest id is the
   // all-time total. COUNT(*) would read the whole table on every poll.
   return Response.json(
-    { status: 'active', total: results[0]?.id ?? 0, intercepted: results },
+    { status: 'active', mode, total: results[0]?.id ?? 0, intercepted: results },
     { headers: NO_STORE },
   );
-}
-
-function parseThreshold(value: string | undefined): number {
-  if (!value) {
-    return DEFAULT_THRESHOLD;
-  }
-  const threshold = Number.parseInt(value, 10);
-  if (!Number.isFinite(threshold) || threshold < 0) {
-    throw new Error(`Invalid THREAT_THRESHOLD: ${value}`);
-  }
-  return threshold;
 }

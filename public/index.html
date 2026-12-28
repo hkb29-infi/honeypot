@@ -50,6 +50,7 @@
     .threat { color: var(--red); font-weight: 700; }
     .path { color: var(--yellow); }
     .badge { display: inline-block; padding: 3px 7px; margin: 2px; border: 1px solid #2d5866; border-radius: 99px; color: var(--cyan); font-size: 10px; }
+    .badge.shadow { border-color: var(--yellow); color: var(--yellow); }
     pre { min-height: 220px; max-height: 420px; overflow: auto; padding: 18px; margin: 0; color: #b7e9d0; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
     .empty { color: var(--muted); padding: 24px; }
     @media (max-width: 800px) {
@@ -65,12 +66,13 @@
     <header>
       <div><h1><span>AEGIS</span> EDGE / SOC</h1><div class="label">Edge deception telemetry console</div></div>
       <div class="session">
+        <span class="label">Mode: <span id="mode">—</span></span>
         <span class="status" id="status">LIVE · polling every 2s</span>
         <form method="post" action="/_aegis/logout"><button>Sign out</button></form>
       </div>
     </header>
     <section class="stats">
-      <div class="card"><span class="label">Trapped attacks</span><strong class="value" id="total">0</strong></div>
+      <div class="card"><span class="label">Logged attacks</span><strong class="value" id="total">0</strong></div>
       <div class="card"><span class="label">Highest threat (last 25)</span><strong class="value" id="highest">0</strong></div>
       <div class="card"><span class="label">Unique IPs (last 25)</span><strong class="value" id="ips">0</strong></div>
       <div class="card"><span class="label">Last event</span><strong class="value" id="last">—</strong></div>
@@ -94,7 +96,8 @@
   <script>
     const $ = (id) => document.getElementById(id);
     let latestId = 0;
-    function render(rows, total) {
+    function render(rows, total, mode) {
+      $('mode').textContent = mode;
       const uniqueIps = new Set(rows.map((row) => row.ip)).size;
       $('total').textContent = total;
       $('highest').textContent = rows.reduce((max, row) => Math.max(max, row.threat_score || 0), 0);
@@ -108,12 +111,12 @@
           <td${row.request_id ? ` title="Ray ID ${escapeHtml(row.request_id)}"` : ''}>${escapeHtml(row.colo || '—')}</td>
           <td class="path">${escapeHtml(row.method)} ${escapeHtml(row.path)}</td>
           <td class="threat">${escapeHtml(row.threat_score)}</td>
-          <td>${String(row.reason || '').split('; ').map((reason) => `<span class="badge">${escapeHtml(reason)}</span>`).join('')}</td>
+          <td>${row.mode === 'shadow' ? '<span class="badge shadow">Shadow: sent to origin</span>' : ''}${String(row.reason || '').split('; ').map((reason) => `<span class="badge">${escapeHtml(reason)}</span>`).join('')}</td>
         </tr>`).join('') : '<tr><td class="empty" colspan="7">No attacks recorded yet.</td></tr>';
       if (rows[0] && rows[0].id !== latestId) {
         latestId = rows[0].id;
         try { $('payload').textContent = JSON.stringify(JSON.parse(rows[0].decoy_served), null, 2); }
-        catch { $('payload').textContent = rows[0].decoy_served || 'No payload captured'; }
+        catch { $('payload').textContent = rows[0].mode === 'shadow' ? 'Shadow mode: no decoy was served.' : rows[0].decoy_served || 'No payload captured'; }
       }
     }
     function escapeHtml(value) {
@@ -124,8 +127,8 @@
         const response = await fetch('/_aegis/stats', { cache: 'no-store' });
         if (response.status === 401) return location.reload(); // Shows the sign-in page.
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const { intercepted, total } = await response.json();
-        render(intercepted, total);
+        const { intercepted, total, mode } = await response.json();
+        render(intercepted, total, mode);
         $('status').textContent = 'LIVE · updated ' + new Date().toLocaleTimeString();
       } catch (error) {
         $('status').textContent = 'OFFLINE · ' + error.message;

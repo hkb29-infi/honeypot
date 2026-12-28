@@ -44,13 +44,39 @@ For local development, copy `.dev.vars.example` to `.dev.vars`, change `DASHBOAR
 npm run dev
 ```
 
-The default threat threshold is 50 and can be changed with `THREAT_THRESHOLD`. Set `ORIGIN_URL` as a Wrangler secret or dashboard variable in deployed environments; do not commit credentials or origin URLs containing credentials.
+Set `ORIGIN_URL` as a Wrangler secret or dashboard variable in deployed environments; do not commit credentials or origin URLs containing credentials.
 
 Decoys are written by the Cloudflare Workers AI model `@cf/meta/llama-4-scout-17b-16e-instruct`. The previously used `@cf/meta/llama-3.1-8b-instruct` model was deprecated and causes Workers AI error 5028.
 
 Each decoy is checked against a schema inferred from the path in `src/decoy-schema.ts`. For example, `/api/v1/users` returns a list of users and `/api/v1/orders/42` returns order 42. If the model fails, takes longer than 8 seconds or returns data that doesn't fit, the Worker fills in the same schema itself, so the probe still gets a believable HTTP 200. Decoys are cached for 10 minutes, and checked against the schema again when they are read back.
 
 A circuit breaker (`src/circuit-breaker.ts`) stops calling a failing model. After 5 errors or timeouts in a row, every decoy comes from the fallback for 30 seconds. Then one trial call decides whether to resume. A reply that doesn't fit the schema isn't counted, because a visitor's path could provoke one. A trial that doesn't report back within 13 seconds gives up its place to the next caller. The breaker is a single Durable Object, so all locations share it, but a decoy that isn't cached may wait for a call to another region. If the breaker can't be reached within a second, the fallback is used.
+
+### Shadow mode and live settings
+
+Scoring can be tuned without a deploy, through one JSON entry in KV. Changes show within about a minute. Every field is optional; these are the defaults:
+
+```json
+{
+  "mode": "enforce",
+  "threshold": 50,
+  "weights": { "canary": 80, "userAgent": 50, "demo": 50, "injection": 90, "botScore": 30, "rate": 60 },
+  "rate": { "limit": 15, "assetLimit": 300, "windowMs": 60000, "timeoutMs": 250 },
+  "ai": { "timeoutMs": 8000, "failureThreshold": 5, "openMs": 30000 }
+}
+```
+
+Put the fields you want to change in a file, such as `settings.json` with `{ "mode": "shadow" }`. Passing the JSON on the command line isn't safe, because Windows PowerShell 5.1 strips its quotes.
+
+```sh
+npx wrangler kv key put --remote --binding THREAT_KV config:settings --path settings.json
+npx wrangler kv key delete --remote --binding THREAT_KV config:settings   # back to the defaults
+```
+
+- **Shadow mode** scores and logs suspicious requests, but sends them to the origin. It makes no AI calls and creates no decoys. Attacks do reach the origin, so use it to check for false alarms, not for protection.
+- Numbers outside the bounds in `src/settings.ts` are moved to the nearest bound. A weight of 0 turns a signal off.
+- An entry with an unknown name, mode or type is rejected as a whole, and the last good settings stay in use. A Worker instance that has just started has none, so it uses the defaults, which means enforce mode. The same happens if KV can't be read within a second. After switching to shadow mode, check that the dashboard shows it.
+- `THREAT_THRESHOLD` in `wrangler.toml` sets the threshold for when KV doesn't.
 
 ### Injection and traversal checks
 
@@ -64,7 +90,7 @@ Each client IP has its own Durable Object (`src/rate-limiter.ts`) that stores th
 
 - Files that a page loads by itself, such as scripts, styles, images and fonts, have their own limit of 300 a minute. They are recognized by extension. Everything else, including API calls that a page makes, shares the limit of 15.
 - A request that other signals already divert skips the tracker, to save Durable Object quota. It isn't counted towards the rate.
-- If the tracker takes longer than 250 ms or fails, the request is scored without the rate signal.
+- If the tracker takes longer than its timeout (250 ms) or fails, the request is scored without the rate signal.
 - If the tracker sheds load, the IP is treated as over the limit, because the object serves only that IP.
 
 ## Demo
