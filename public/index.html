@@ -64,8 +64,8 @@
     </header>
     <section class="stats">
       <div class="card"><span class="label">Trapped attacks</span><strong class="value" id="total">0</strong></div>
-      <div class="card"><span class="label">Highest threat</span><strong class="value" id="highest">0</strong></div>
-      <div class="card"><span class="label">Unique IPs</span><strong class="value" id="ips">0</strong></div>
+      <div class="card"><span class="label">Highest threat (last 25)</span><strong class="value" id="highest">0</strong></div>
+      <div class="card"><span class="label">Unique IPs (last 25)</span><strong class="value" id="ips">0</strong></div>
       <div class="card"><span class="label">Last event</span><strong class="value" id="last">—</strong></div>
     </section>
     <section class="layout">
@@ -73,8 +73,8 @@
         <h2>Intercepted activity</h2>
         <div class="events">
           <table>
-            <thead><tr><th>Time</th><th>Source</th><th>Probe</th><th>Score</th><th>Triggers</th></tr></thead>
-            <tbody id="events"><tr><td class="empty" colspan="5">Waiting for telemetry…</td></tr></tbody>
+            <thead><tr><th>Time</th><th>Source</th><th>ASN</th><th>Probe</th><th>Score</th><th>Triggers</th></tr></thead>
+            <tbody id="events"><tr><td class="empty" colspan="6">Waiting for telemetry…</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -87,9 +87,9 @@
   <script>
     const $ = (id) => document.getElementById(id);
     let latestId = 0;
-    function render(rows) {
+    function render(rows, total) {
       const uniqueIps = new Set(rows.map((row) => row.ip)).size;
-      $('total').textContent = rows.length;
+      $('total').textContent = total;
       $('highest').textContent = rows.reduce((max, row) => Math.max(max, row.threat_score || 0), 0);
       $('ips').textContent = uniqueIps;
       $('last').textContent = rows[0] ? new Date(`${rows[0].timestamp}Z`).toLocaleTimeString() : '—';
@@ -97,10 +97,11 @@
         <tr>
           <td>${escapeHtml(new Date(`${row.timestamp}Z`).toLocaleTimeString())}</td>
           <td>${escapeHtml(row.ip)} / ${escapeHtml(row.country || 'XX')}</td>
+          <td>${row.asn ? `AS${escapeHtml(row.asn)}` : '—'}</td>
           <td class="path">${escapeHtml(row.method)} ${escapeHtml(row.path)}</td>
           <td class="threat">${escapeHtml(row.threat_score)}</td>
           <td>${String(row.reason || '').split('; ').map((reason) => `<span class="badge">${escapeHtml(reason)}</span>`).join('')}</td>
-        </tr>`).join('') : '<tr><td class="empty" colspan="5">No attacks recorded yet.</td></tr>';
+        </tr>`).join('') : '<tr><td class="empty" colspan="6">No attacks recorded yet.</td></tr>';
       if (rows[0] && rows[0].id !== latestId) {
         latestId = rows[0].id;
         try { $('payload').textContent = JSON.stringify(JSON.parse(rows[0].decoy_served), null, 2); }
@@ -114,7 +115,8 @@
       try {
         const response = await fetch('/_aegis/stats', { cache: 'no-store' });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        render((await response.json()).intercepted || []);
+        const { intercepted, total } = await response.json();
+        render(intercepted, total);
         $('status').textContent = 'LIVE · updated ' + new Date().toLocaleTimeString();
       } catch (error) {
         $('status').textContent = 'OFFLINE · ' + error.message;
