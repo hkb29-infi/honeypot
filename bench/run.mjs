@@ -25,7 +25,7 @@ const { values: options } = parseArgs({
   options: {
     target: { type: 'string' },
     seed: { type: 'string', default: '1' },
-    speed: { type: 'string', default: '5' },
+    speed: { type: 'string', default: '4' },
     out: { type: 'string' },
   },
 });
@@ -57,7 +57,7 @@ async function measureLocal() {
   const tuned = {
     name: 'PayloadsAllTheThings',
     payloads: readFileSync(path.join(here, 'payloads/payloads-all-the-things.txt'), 'utf8')
-      .split('\n')
+      .split(/\r?\n/) // Git can check it out with Windows line endings.
       .filter((line) => line.trim()),
   };
   const cohorts = buildCohorts(random, [tuned, await heldOutPayloads(random)]);
@@ -199,7 +199,7 @@ async function measureBursts(worker) {
   };
   return [
     await burst('One IP', 1_000, 100, () => '10.210.0.1'),
-    await burst('A new IP for each request', 2_000, 100, (i) => `10.211.${i >> 8}.${i & 255}`),
+    await burst('A new IP for each request', 500, 100, (i) => `10.211.${i >> 8}.${i & 255}`),
   ];
 }
 

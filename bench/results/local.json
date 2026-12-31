@@ -1,9 +1,9 @@
 {
   "kind": "local",
-  "date": "2026-12-28T04:40:08.358Z",
+  "date": "2026-12-31T06:38:18.381Z",
   "machine": "Intel(R) Xeon(R) Processor @ 2.30GHz, 4 CPUs, Node v22.24.0, linux",
   "seed": 1,
-  "speed": 5,
+  "speed": 4,
   "aiDelayMs": 800,
   "latency": [
     {
@@ -11,54 +11,54 @@
       "requests": 500,
       "errors": 0,
       "unexpected": 0,
-      "p50": 0.05434199999581324,
-      "p95": 0.11301799999637296,
-      "p99": 0.18374600000242935
+      "p50": 0.0556189999988419,
+      "p95": 0.10378399999899557,
+      "p99": 0.20066899999801535
     },
     {
       "name": "Pass-through, returning IP",
       "requests": 500,
       "errors": 0,
       "unexpected": 0,
-      "p50": 4.173317000000679,
-      "p95": 6.339024000000791,
-      "p99": 7.839883000000555
+      "p50": 5.574575000006007,
+      "p95": 9.033259000003454,
+      "p99": 12.744244000001345
     },
     {
       "name": "Pass-through, first request from an IP",
       "requests": 500,
       "errors": 0,
       "unexpected": 0,
-      "p50": 6.3434459999989485,
-      "p95": 9.11608900000283,
-      "p99": 12.786737999995239
+      "p50": 9.128018000003067,
+      "p95": 13.518368000004557,
+      "p99": 17.039644000004046
     },
     {
       "name": "Decoy, KV cache hit",
       "requests": 500,
       "errors": 0,
       "unexpected": 0,
-      "p50": 3.870565000004717,
-      "p95": 6.428018000005977,
-      "p99": 10.692992999996932
+      "p50": 4.690318000000843,
+      "p95": 8.347695000004023,
+      "p99": 12.656495000002906
     },
     {
       "name": "Decoy, cold (simulated AI, 800 ms)",
       "requests": 200,
       "errors": 0,
       "unexpected": 0,
-      "p50": 848.2095150000023,
-      "p95": 865.688178000004,
-      "p99": 882.8245430000024
+      "p50": 852.4787299999953,
+      "p95": 897.268455999998,
+      "p99": 897.670388999999
     },
     {
       "name": "Decoy, fallback with the breaker open",
       "requests": 500,
       "errors": 0,
       "unexpected": 0,
-      "p50": 6.160273000001325,
-      "p95": 17.98152900000423,
-      "p99": 25.609753999997338
+      "p50": 7.865969999998924,
+      "p95": 21.342987999996694,
+      "p99": 33.55215500000486
     }
   ],
   "bursts": [
@@ -68,21 +68,21 @@
       "parallel": 100,
       "errors": 0,
       "reachedOrigin": 15,
-      "perSecond": 646.3107318595358,
-      "p50": 156.70016600000235,
-      "p95": 218.2501770000017,
-      "p99": 225.06740799999534
+      "perSecond": 483.30997574355865,
+      "p50": 203.42672099999618,
+      "p95": 266.87303899999824,
+      "p99": 287.0049319999962
     },
     {
       "name": "A new IP for each request",
-      "requests": 2000,
+      "requests": 500,
       "parallel": 100,
       "errors": 0,
-      "reachedOrigin": 2000,
-      "perSecond": 271.44961547857645,
-      "p50": 348.93280799999775,
-      "p95": 525.6869009999937,
-      "p99": 633.7998680000019
+      "reachedOrigin": 500,
+      "perSecond": 209.3559400991311,
+      "p50": 443.3269819999987,
+      "p95": 643.3881929999916,
+      "p99": 663.9332540000032
     }
   ],
   "replay": [
@@ -132,11 +132,11 @@
       "clients": 2,
       "clientsDiverted": 2,
       "requests": 1167,
-      "diverted": 163,
+      "diverted": 162,
       "errors": 0,
       "slow": 0,
       "cacheHits": 133,
-      "aiCalls": 30
+      "aiCalls": 29
     },
     {
       "name": "Fast API scrapers",
@@ -169,12 +169,12 @@
       "hostile": true,
       "about": "One payload per IP, so that only the injection rules can catch it",
       "clients": 921,
-      "clientsDiverted": 867,
+      "clientsDiverted": 864,
       "requests": 921,
-      "diverted": 867,
+      "diverted": 864,
       "errors": 0,
       "slow": 0,
-      "cacheHits": 854,
+      "cacheHits": 851,
       "aiCalls": 13
     },
     {
@@ -187,8 +187,8 @@
       "diverted": 804,
       "errors": 0,
       "slow": 0,
-      "cacheHits": 792,
-      "aiCalls": 12
+      "cacheHits": 793,
+      "aiCalls": 11
     }
   ]
 }

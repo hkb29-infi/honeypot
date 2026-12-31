@@ -152,27 +152,27 @@ A decoy can be stale. If two locations miss at the same moment, each makes one, 
 npm run bench
 ```
 
-This takes about 70 seconds. It runs the real Worker in `workerd`, with real local Durable Objects, KV and D1, against a small local origin.
+This takes about 80 seconds on the Linux machine described below. Windows can take many times longer: one review run on a Windows 11 laptop took about 14 minutes. If the report says that the machine could not keep up, use a lower `--speed`, such as `npm run bench -- --speed 1`. It runs the real Worker in `workerd`, with real local Durable Objects, KV and D1, against a small local origin.
 
 ### Local results
 
-Measured on 2026-12-28 with seed 1, on a shared 4-CPU cloud machine (Intel Xeon, 2.30 GHz, Node 22.24.0). A second run gave the same counts and rates in every traffic row. The raw numbers are in `bench/results/local.json`.
+Measured on 2026-12-31 with seed 1, on a shared 4-CPU cloud machine (Intel Xeon, 2.30 GHz, Node 22.24.0). In a second run, the counts in each traffic row differed by at most 1 request. Latency varies more from run to run: the median for a returning IP was 5.6 ms in this run and 4.3 ms in the second. The raw numbers are in `bench/results/local.json`.
 
 **These are not production numbers.** There is no network between the visitor, the Worker, its storage and the origin, and `wrangler dev` adds its own overhead. Workers AI is simulated with a fixed 800 ms delay, so the cold decoy row shows that delay plus about 50 ms, not how fast the model is.
 
 | Latency (ms) | Requests | P50 | P95 | P99 | Errors |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Origin, without Aegis Edge | 500 | 0.1 | 0.1 | 0.2 | 0 |
-| Pass-through, returning IP | 500 | 4.2 | 6.3 | 7.8 | 0 |
-| Pass-through, first request from an IP | 500 | 6.3 | 9.1 | 12.8 | 0 |
-| Decoy, KV cache hit | 500 | 3.9 | 6.4 | 10.7 | 0 |
-| Decoy, cold (simulated AI, 800 ms) | 200 | 848.2 | 865.7 | 882.8 | 0 |
-| Decoy, fallback with the breaker open | 500 | 6.2 | 18.0 | 25.6 | 0 |
+| Pass-through, returning IP | 500 | 5.6 | 9.0 | 12.7 | 0 |
+| Pass-through, first request from an IP | 500 | 9.1 | 13.5 | 17.0 | 0 |
+| Decoy, KV cache hit | 500 | 4.7 | 8.3 | 12.7 | 0 |
+| Decoy, cold (simulated AI, 800 ms) | 200 | 852.5 | 897.3 | 897.7 | 0 |
+| Decoy, fallback with the breaker open | 500 | 7.9 | 21.3 | 33.6 | 0 |
 
 | Burst | Requests | In parallel | Errors | Reached the origin | Requests/s | P50 | P95 | P99 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| One IP | 1000 | 100 | 0 (0.0%) | 15 | 646 | 156.7 | 218.3 | 225.1 |
-| A new IP for each request | 2000 | 100 | 0 (0.0%) | 2000 | 271 | 348.9 | 525.7 | 633.8 |
+| One IP | 1000 | 100 | 0 (0.0%) | 15 | 483 | 203.4 | 266.9 | 287.0 |
+| A new IP for each request | 500 | 100 | 0 (0.0%) | 500 | 209 | 443.3 | 643.4 | 663.9 |
 
 The burst rows send 100 requests at a time to one machine, so their latency is mostly waiting in line. The first row shows that the limit holds under concurrency: exactly 15 of 1,000 requests reached the origin.
 
@@ -181,19 +181,19 @@ The burst rows send 100 requests at a time to one machine, so their latency is m
 | Steady visitors | Legitimate | 20 | 0 (0.0%) | 1099 | 0 (0.0%) | n/a | 0 |
 | Bursty page loads | Legitimate | 8 | 3 (37.5%) | 1560 | 5 (0.3%) | 100.0% | 0 |
 | API-heavy app | Legitimate | 6 | 6 (100.0%) | 719 | 277 (38.5%) | 91.7% | 23 |
-| Shared office IP | Legitimate | 2 | 2 (100.0%) | 1167 | 163 (14.0%) | 81.6% | 30 |
+| Shared office IP | Legitimate | 2 | 2 (100.0%) | 1167 | 162 (13.9%) | 82.1% | 29 |
 | Fast API scrapers | Hostile | 5 | 5 (100.0%) | 601 | 526 (87.5%) | 0.0% | 526 |
 | Slow API scrapers | Hostile | 5 | 0 (0.0%) | 103 | 0 (0.0%) | n/a | 0 |
-| SQLi probes (PayloadsAllTheThings) | Hostile | 921 | 867 (94.1%) | 921 | 867 (94.1%) | 98.5% | 13 |
-| SQLi probes (sqlmap 1.10.12) | Hostile | 1120 | 804 (71.8%) | 1120 | 804 (71.8%) | 98.5% | 12 |
+| SQLi probes (PayloadsAllTheThings) | Hostile | 921 | 864 (93.8%) | 921 | 864 (93.8%) | 98.5% | 13 |
+| SQLi probes (sqlmap 1.10.12) | Hostile | 1120 | 804 (71.8%) | 1120 | 804 (71.8%) | 98.6% | 11 |
 
 | Whole replay | Result |
 | --- | ---: |
 | Precision (diverted requests that were hostile) | 83.2% |
-| Recall (hostile requests that were diverted) | 80.0% |
+| Recall (hostile requests that were diverted) | 79.9% |
 | False positives (legitimate requests that were diverted) | 9.8% |
-| Decoy cache hit rate | 77.1% |
-| AI calls avoided (decoys served without one) | 77.1% |
+| Decoy cache hit rate | 77.2% |
+| AI calls avoided (decoys served without one) | 77.2% |
 | Errors | 0.0% |
 | Requests slowed down by the test machine (over 250 ms) | 0.0% |
 
@@ -204,7 +204,7 @@ What the replay shows:
 - **Expect the sqlmap score for SQL injection, not the other one.** The rules were written with the PayloadsAllTheThings list in view. The sqlmap payloads weren't used to write them.
 - **Scrapers cost AI calls.** Decoys are cached per path, so a scraper that asks for a new product each time never hits the cache.
 
-The totals depend on the mix of traffic, which is an assumption (see `bench/traffic.mjs`), not a recording of real visitors. Compare the rows rather than quoting the totals. To replay in 24 seconds instead of 2 minutes, traffic is sent 5 times faster and the rate window is 5 times shorter; `--speed 1` replays in real time.
+The totals depend on the mix of traffic, which is an assumption (see `bench/traffic.mjs`), not a recording of real visitors. Compare the rows rather than quoting the totals. To replay in 30 seconds instead of 2 minutes, traffic is sent 4 times faster and the rate window is 4 times shorter; `--speed 1` replays in real time.
 
 ### Live results
 
