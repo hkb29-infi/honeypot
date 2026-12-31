@@ -27,6 +27,8 @@ export default defineConfig({
             miniflare: {
               bindings: {
                 DASHBOARD_PASSWORD: 'integration-test-password',
+                // Otherwise the tests would send attacks to the address in .dev.vars.
+                ORIGIN_URL: '',
                 TEST_MIGRATIONS: await readD1Migrations(path('./migrations')),
               },
             },
