@@ -14,12 +14,13 @@ const SQL_SIGNATURES = [
   // The same with the rest commented out: ' OR true--
   /['"`]\)* ?(?:or|and) ?\(*(?:\d+|true|not \w+)\)* ?(?:--|#)/i,
   // Quote breakout into a function or subquery: ' AND ASCII(SUBSTR(...
-  /['"`\d]\)* ?(?:or|and|\|\||&&) ?\(*(?:exists|ascii|ord|mid|substr|substring|length|char|concat|count|cast|convert|if|version|database|user|sleep|benchmark) ?\(/i,
+  /['"`\d]\)* ?(?:or|and|\|\||&&) ?\(*(?:(?:exists|ascii|ord|substr|substring|length|char|if|sleep|benchmark) ?\(|(?:mid|concat|count|cast|convert)\(|(?:version|database|user)\( ?\))/i,
   /['"`\d]\)* ?(?:or|and|\|\||&&) ?\(+ ?select /i,
   // Quote breakout with empty strings: ' OR ''-'
   /['"`]\)* ?(?:or|and) ?(['"])\1(?: |[-&^*])/i,
   // The rest of a condition, for a parameter that isn't quoted: OR x=x
-  /^(?:or|and|\|\||&&) ?\(*['"]?\w+['"]?\)* ?(?:=|<|>) ?\(*['"]?\w/i,
+  /^(?:or|and|\|\||&&) ?\(*['"]?(\w+)['"]?\)* ?(?:=|<|>) ?\(*['"]?(?:\1\b|\d+ ?(?:--|#))/i,
+  /^(?:or|and|\|\||&&) ?\(*['"]?\d+['"]?\)* ?(?:=|<|>) ?\(*['"]?\w/i,
   /^or \(*(?:\d+|true)\)* ?(?:--|#)/i,
   // Tautologies without a breakout: 1 OR 1=1, 1 AND 1=2, 1 OR 'a'='a'
   /\bor \(*\d+\)* ?(?:(?:=|<|>|like) ?\(*\d|is (?:not )?null\b)/i,
@@ -29,7 +30,8 @@ const SQL_SIGNATURES = [
   // UNION SELECT, either after a value that it escapes from or before columns
   /['"`\d)] ?union (?:all |distinct )?\(* ?select\b/i,
   /\bunion (?:all |distinct )?\(* ?select (?:null\b|\d|\*|@@|['"]|[\w.]+ ?[,(])/i,
-  /\bunion all \(* ?select/i,
+  // No word boundary, because some tools send UNION ALL SELECTCHAR(88)
+  /\bunion all \(* ?select(?!ed|ion|ing|or)/i,
   /^union (?:distinct )?select\b/i,
   // Column count probes: 1' ORDER BY 5--
   /['"`\d]\)* (?:order|group) by \d+(?: ?, ?\d+)* ?(?:,? ?--|#|$)/i,
@@ -41,7 +43,8 @@ const SQL_SIGNATURES = [
   /; ?(?:select (?:\*|\w+ ?\()|exec(?:ute)? (?:xp_|sp_|immediate)|shutdown ?(?:;|--|$))/i,
   /\bdrop (?:table|database) [\w."`]+ ?(?:;|--)/i,
   // Functions and tables that only matter to an attacker
-  /(?:^|\b(?:or|and|select|by)|[,'"`|&=(+*]) ?\(*sleep ?\( ?\d+ ?\)/i,
+  /(?:\b(?:or|and|select)|[,'"`|&=(+*]) ?\(*sleep ?\( ?\d/i,
+  /(?:^|\bby )\(*sleep\(\d+\)/i,
   /\bwaitfor delay ['"]|\bpg_sleep ?\( ?\d|\bbenchmark ?\( ?\d+ ?,/i,
   /\brandomblob ?\(|\bconvert ?\( ?int ?,/i,
   /\b(?:extractvalue|updatexml|load_file|xp_cmdshell) ?\(|\bexec(?:ute)? (?:master\.\.)?xp_cmdshell\b/i,
