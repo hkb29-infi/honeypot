@@ -1,0 +1,26 @@
+# For `npm run bench` only. Never deploy this: it lets a client choose its own IP.
+name = "aegis-edge-bench"
+main = "./worker.ts"
+compatibility_date = "2026-11-01"
+
+[[kv_namespaces]]
+binding = "THREAT_KV"
+id = "bench"
+
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "RateLimiter"
+
+[[durable_objects.bindings]]
+name = "AI_BREAKER"
+class_name = "AiCircuitBreaker"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RateLimiter", "AiCircuitBreaker"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aegis-bench"
+database_id = "bench"
+migrations_dir = "../migrations"

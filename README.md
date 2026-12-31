@@ -80,7 +80,7 @@ npx wrangler kv key delete --remote --binding THREAT_KV config:settings   # back
 
 ### Injection and traversal checks
 
-`src/injection.ts` checks the path, the query, and JSON and form bodies for SQL injection and path traversal. Values are URL-decoded up to 3 times. At most 16 KB of a body is read, whatever its `Content-Length` says, and the request is still forwarded whole. `tests/injection.test.ts` lists the attacks that must be caught and the innocent look-alikes that must not.
+`src/injection.ts` checks the path, the query, and JSON and form bodies for SQL injection and path traversal. Values are URL-decoded up to 3 times. At most 16 KB of a body is read, whatever its `Content-Length` says, and the request is still forwarded whole. `tests/unit/injection.test.ts` lists the attacks that must be caught and the innocent look-alikes that must not.
 
 Request headers, other body types, compressed bodies and anything past the first 16 KB are not checked. Signatures can't catch every payload, so the origin still needs its own protection.
 
@@ -114,6 +114,107 @@ curl.exe -i "https://aegis-edge.example.workers.dev/catalog"
 ```
 
 Responses carry no header that tells a decoy from a real response. To see how a request was routed, check the dashboard. Suspicious demo traffic appears in the SOC dashboard; legitimate traffic is not written to `attack_logs`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  V[Visitor] --> W[Worker at the nearest location]
+  W --> R{Cheap checks: path, user agent, injection rules}
+  R -- over the threshold --> K
+  R -- undecided --> D[Rate tracker: one Durable Object per IP]
+  D -- under the limit --> O[Your origin]
+  D -- over the limit --> K{Decoy in KV?}
+  K -- yes --> V2[Decoy]
+  K -- no --> B[AI circuit breaker: one Durable Object]
+  B -- closed --> A[Workers AI] --> V2
+  B -- open --> F[Fallback from the same schema] --> V2
+  W -. after the response .-> L[(D1 attack log)]
+```
+
+### Why rates are in Durable Objects and decoys in KV
+
+| | Durable Objects | KV |
+| --- | --- | --- |
+| Consistency | Each object handles one request at a time, so counts are exact | Eventually consistent: a write can take a minute or more to show elsewhere |
+| Concurrent updates | None are lost | The last write wins, so parallel read-then-write counts lose updates |
+| Writes to one key | About 1,000 requests a second per object | 1 a second |
+| Latency | A call to the one location that holds the object | Read from a nearby cache when the key is popular |
+| Used here for | Rate counts and the AI circuit breaker | Decoys and settings |
+
+A rate count has to be exact while a burst is happening, which is when KV is least reliable. The price is one Durable Object call for each request that the cheap checks don't settle, and its latency depends on how far the visitor is from the object. If the call takes over 250 ms, the request passes without the rate check: a slow tracker costs detection, not availability.
+
+A decoy can be stale. If two locations miss at the same moment, each makes one, which costs an extra AI call and may show an attacker two versions for a while. That is a fair trade for cheap reads near the visitor.
+
+## Benchmarks
+
+```powershell
+npm run bench
+```
+
+This takes about 80 seconds on the Linux machine described below. Windows can take many times longer: one review run on a Windows 11 laptop took about 14 minutes. If the report says that the machine could not keep up, use a lower `--speed`, such as `npm run bench -- --speed 1`. It runs the real Worker in `workerd`, with real local Durable Objects, KV and D1, against a small local origin.
+
+### Local results
+
+Measured on 2026-12-31 with seed 1, on a shared 4-CPU cloud machine (Intel Xeon, 2.30 GHz, Node 22.24.0). In a second run, the counts in each traffic row differed by at most 1 request. Latency varies more from run to run: the median for a returning IP was 5.6 ms in this run and 4.3 ms in the second. The raw numbers are in `bench/results/local.json`.
+
+**These are not production numbers.** There is no network between the visitor, the Worker, its storage and the origin, and `wrangler dev` adds its own overhead. Workers AI is simulated with a fixed 800 ms delay, so the cold decoy row shows that delay plus about 50 ms, not how fast the model is.
+
+| Latency (ms) | Requests | P50 | P95 | P99 | Errors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Origin, without Aegis Edge | 500 | 0.1 | 0.1 | 0.2 | 0 |
+| Pass-through, returning IP | 500 | 5.6 | 9.0 | 12.7 | 0 |
+| Pass-through, first request from an IP | 500 | 9.1 | 13.5 | 17.0 | 0 |
+| Decoy, KV cache hit | 500 | 4.7 | 8.3 | 12.7 | 0 |
+| Decoy, cold (simulated AI, 800 ms) | 200 | 852.5 | 897.3 | 897.7 | 0 |
+| Decoy, fallback with the breaker open | 500 | 7.9 | 21.3 | 33.6 | 0 |
+
+| Burst | Requests | In parallel | Errors | Reached the origin | Requests/s | P50 | P95 | P99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| One IP | 1000 | 100 | 0 (0.0%) | 15 | 483 | 203.4 | 266.9 | 287.0 |
+| A new IP for each request | 500 | 100 | 0 (0.0%) | 500 | 209 | 443.3 | 643.4 | 663.9 |
+
+The burst rows send 100 requests at a time to one machine, so their latency is mostly waiting in line. The first row shows that the limit holds under concurrency: exactly 15 of 1,000 requests reached the origin.
+
+| Traffic | Label | IPs | IPs diverted at least once | Requests | Requests diverted | Decoys from cache | AI calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Steady visitors | Legitimate | 20 | 0 (0.0%) | 1099 | 0 (0.0%) | n/a | 0 |
+| Bursty page loads | Legitimate | 8 | 3 (37.5%) | 1560 | 5 (0.3%) | 100.0% | 0 |
+| API-heavy app | Legitimate | 6 | 6 (100.0%) | 719 | 277 (38.5%) | 91.7% | 23 |
+| Shared office IP | Legitimate | 2 | 2 (100.0%) | 1167 | 162 (13.9%) | 82.1% | 29 |
+| Fast API scrapers | Hostile | 5 | 5 (100.0%) | 601 | 526 (87.5%) | 0.0% | 526 |
+| Slow API scrapers | Hostile | 5 | 0 (0.0%) | 103 | 0 (0.0%) | n/a | 0 |
+| SQLi probes (PayloadsAllTheThings) | Hostile | 921 | 864 (93.8%) | 921 | 864 (93.8%) | 98.5% | 13 |
+| SQLi probes (sqlmap 1.10.12) | Hostile | 1120 | 804 (71.8%) | 1120 | 804 (71.8%) | 98.6% | 11 |
+
+| Whole replay | Result |
+| --- | ---: |
+| Precision (diverted requests that were hostile) | 83.2% |
+| Recall (hostile requests that were diverted) | 79.9% |
+| False positives (legitimate requests that were diverted) | 9.8% |
+| Decoy cache hit rate | 77.2% |
+| AI calls avoided (decoys served without one) | 77.2% |
+| Errors | 0.0% |
+| Requests slowed down by the test machine (over 250 ms) | 0.0% |
+
+What the replay shows:
+
+- **The default limit of 15 requests a minute is too low for some real sites.** Steady visitors were never diverted, but pages with many API calls and offices that share an IP were. Before enforcing, run in shadow mode and raise `rate.limit` to fit the site.
+- **Slow scrapers aren't caught.** At 10 requests a minute with a browser user agent, they look like visitors.
+- **Expect the sqlmap score for SQL injection, not the other one.** The rules were written with the PayloadsAllTheThings list in view. The sqlmap payloads weren't used to write them.
+- **Scrapers cost AI calls.** Decoys are cached per path, so a scraper that asks for a new product each time never hits the cache.
+
+The totals depend on the mix of traffic, which is an assumption (see `bench/traffic.mjs`), not a recording of real visitors. Compare the rows rather than quoting the totals. To replay in 30 seconds instead of 2 minutes, traffic is sent 4 times faster and the rate window is 4 times shorter; `--speed 1` replays in real time.
+
+### Live results
+
+**Not measured yet.** This version has not been deployed. Once it is, this measures latency from your computer, including the network and the real model:
+
+```powershell
+npm run bench -- --target https://aegis-edge.example.workers.dev
+```
+
+It sends about 430 requests, makes up to 20 AI calls and adds about 220 rows to the attack log. Only use it on your own deployment, in enforce mode.
 
 ## Validation
 
