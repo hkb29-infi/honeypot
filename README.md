@@ -121,3 +121,8 @@ Responses carry no header that tells a decoy from a real response. To see how a 
 npm test
 npm run typecheck
 ```
+
+`npm test` runs two sets of tests, and GitHub Actions runs both on every push to `main` and on every pull request:
+
+- `tests/unit` checks single modules in Node, with in-memory stand-ins for storage.
+- `tests/integration` runs the whole Worker in `workerd`, Cloudflare's own runtime, with real Durable Objects, KV and D1. Workers AI only runs on Cloudflare, so these tests use a stand-in for the model.

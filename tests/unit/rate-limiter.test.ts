@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assessThreat, type Env } from '../src/index';
-import { checkRate, clientKey, isAssetRequest, RateLimiter, resetOverloadMemory } from '../src/rate-limiter';
-import { DEFAULT_SETTINGS } from '../src/settings';
+import { assessThreat, type Env } from '../../src/index';
+import { checkRate, clientKey, isAssetRequest, RateLimiter, resetOverloadMemory } from '../../src/rate-limiter';
+import { DEFAULT_SETTINGS } from '../../src/settings';
 import { memoryNamespace } from './support/durable-objects';
 
 const IP = '192.0.2.10';

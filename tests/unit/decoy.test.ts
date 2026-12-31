@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AiCircuitBreaker } from '../src/circuit-breaker';
-import { getDecoyPayload } from '../src/decoy';
-import { inferDecoySchema, matchSchema, synthesizeDecoy } from '../src/decoy-schema';
-import { DEFAULT_SETTINGS } from '../src/settings';
+import { AiCircuitBreaker } from '../../src/circuit-breaker';
+import { getDecoyPayload } from '../../src/decoy';
+import { inferDecoySchema, matchSchema, synthesizeDecoy } from '../../src/decoy-schema';
+import { DEFAULT_SETTINGS } from '../../src/settings';
 import { memoryNamespace } from './support/durable-objects';
 
 const USER = {

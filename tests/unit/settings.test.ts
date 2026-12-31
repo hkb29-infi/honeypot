@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AiCircuitBreaker } from '../src/circuit-breaker';
-import worker, { type Env } from '../src/index';
-import { RateLimiter, resetOverloadMemory } from '../src/rate-limiter';
+import { AiCircuitBreaker } from '../../src/circuit-breaker';
+import worker, { type Env } from '../../src/index';
+import { RateLimiter, resetOverloadMemory } from '../../src/rate-limiter';
 import {
   DEFAULT_SETTINGS, loadSettings, parseSettings, resetSettings, SETTINGS_KEY,
-} from '../src/settings';
+} from '../../src/settings';
 import { memoryNamespace } from './support/durable-objects';
 
 beforeEach(() => {
